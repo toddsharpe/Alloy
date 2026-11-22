@@ -2,6 +2,8 @@
 
 	<PropertyGroup>
 		<AssemblyName>gcstress</AssemblyName>
+		<!-- Calls into the Win32 layer's self-test directly, so it stays in its own address space -->
+		<AlloyDomainSafe>false</AlloyDomainSafe>
 	</PropertyGroup>
 
 	<ItemGroup>

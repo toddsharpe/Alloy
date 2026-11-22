@@ -30,6 +30,9 @@ namespace Alloy.Kernel.Ps
 		public ulong ExceptionDispatcher;
 		public ulong Peb;
 
+		// Built under the safe-code policy (PeImage.IsDomainSafe), so it may share an address space with others that were
+		public bool DomainSafe;
+
 		// Where this process's relative paths start, absolute and tidy; inherited from the parent, "/" for the first process
 		public string CurrentDirectory = "/";
 
@@ -96,6 +99,19 @@ namespace Alloy.Kernel.Ps
 			if (!PeImage.TryParse(file, out PeImage pe) || pe.Machine != PeImage.MachineAmd64 || pe.ImageBase < AddressSpace.UserStart || pe.ImageBase + pe.SizeOfImage > AddressSpace.UserEnd)
 				return null;
 
+			// Only images that passed the safe-code policy join a domain, and only one that passed may start one
+			if (domain != null && (!pe.IsDomainSafe || !domain.DomainSafe))
+			{
+				SpanWriter line = new SpanWriter(stackalloc char[160]);
+				line.Append("Process ");
+				line.Append(domain.Name);
+				line.Append(" may not share its address space with ");
+				line.Append(path);
+				line.Append(pe.IsDomainSafe ? ": it was not built domain-safe itself" : ": that image was not built domain-safe");
+				Log.WriteLine(ref line);
+				return null;
+			}
+
 			AddressSpace space = domain?.Space;
 			if (space == null)
 			{
@@ -109,6 +125,7 @@ namespace Alloy.Kernel.Ps
 			int slash = path.LastIndexOf('/');
 			KProcess process = new KProcess(new string(path.Slice(slash + 1)), space);
 			process.CurrentDirectory = new string(currentDirectory);
+			process.DomainSafe = pe.IsDomainSafe;
 			process._stackSize = Math.Max(AlignUp(pe.SizeOfStackReserve, Memory.AllocationGranularity), MinimumStack);
 			if (!process.LoadImage(in pe) || !process.CreateProcessBlock(commandLine, stdInput, stdOutput, stdError)
 				|| process.StartThread(process._imageBase + pe.EntryPoint, argument, 0, false) == null)
@@ -147,7 +164,7 @@ namespace Alloy.Kernel.Ps
 				entry = default;
 				entry.Id = (uint)process.Id;
 				entry.Threads = (uint)process._threadCount;
-				entry.VirtualSize = process.Space.CommittedBytes;
+				entry.VirtualSize = process.Space.CommittedBytes(process);
 				Span<byte> name = entry.Name;
 				for (int i = 0; i < process.Name.Length && i < ProcessEntry.MaxName - 1; i++)
 					name[i] = (byte)process.Name[i];
@@ -171,7 +188,7 @@ namespace Alloy.Kernel.Ps
 			ulong reserve = (stackSize == 0 ? _stackSize : Math.Max(AlignUp(stackSize, Memory.AllocationGranularity), Memory.AllocationGranularity)) + MemoryLayout.PageSize;
 			ulong stack = Space.Reserve(0, reserve, Memory.ReadWrite, RegionKind.Private, this);
 			ulong teb = Space.Reserve(0, Teb.Pages * MemoryLayout.PageSize, Memory.ReadWrite, RegionKind.Private, this);
-			if (stack == 0 || teb == 0 || !Space.Commit(stack + MemoryLayout.PageSize, reserve - MemoryLayout.PageSize, Memory.ReadWrite) || !Space.Commit(teb, Teb.Pages * MemoryLayout.PageSize, Memory.ReadWrite))
+			if (stack == 0 || teb == 0 || !Space.Commit(this, stack + MemoryLayout.PageSize, reserve - MemoryLayout.PageSize, Memory.ReadWrite) || !Space.Commit(this, teb, Teb.Pages * MemoryLayout.PageSize, Memory.ReadWrite))
 				return null;
 			ulong stackTop = stack + reserve;
 
@@ -235,8 +252,8 @@ namespace Alloy.Kernel.Ps
 			if (!last)
 			{
 				// The stack and TEB go back to the address space now; the last thread's leave with the whole space below
-				Space.Free(thread.StackReservation, 0, Memory.Release);
-				Space.Free(thread.Teb, 0, Memory.Release);
+				Space.Free(this, thread.StackReservation, 0, Memory.Release);
+				Space.Free(this, thread.Teb, 0, Memory.Release);
 				return;
 			}
 
@@ -294,7 +311,7 @@ namespace Alloy.Kernel.Ps
 		private bool CreateProcessBlock(ReadOnlySpan<char> commandLine, KObject stdInput, KObject stdOutput, KObject stdError)
 		{
 			Peb = Space.Reserve(0, MemoryLayout.PageSize, Memory.ReadWrite, RegionKind.Private, this);
-			if (Peb == 0 || !Space.Commit(Peb, MemoryLayout.PageSize, Memory.ReadWrite) || !Space.TryTranslate(Peb, out ulong physical))
+			if (Peb == 0 || !Space.Commit(this, Peb, MemoryLayout.PageSize, Memory.ReadWrite) || !Space.TryTranslate(Peb, out ulong physical))
 				return false;
 			Span<byte> block = PhysicalMemory.Window(physical, MemoryLayout.PageSize);
 			BinaryPrimitives.WriteUInt64LittleEndian(block.Slice(Abi.Peb.ImageBase), _imageBase);

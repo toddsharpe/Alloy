@@ -21,6 +21,7 @@ namespace Alloy.Kernel.Ps
 		public uint AllocationProtect;
 		public RegionKind Kind;
 		public object Owner;
+		public ulong CommittedPages;
 		public Region Next;
 	}
 
@@ -38,7 +39,6 @@ namespace Alloy.Kernel.Ps
 
 		private readonly KEvent _lock = new KEvent(false, true);
 		private Region _regions;
-		private ulong _committedPages;
 
 		public AddressSpace(ulong root)
 		{
@@ -51,7 +51,19 @@ namespace Alloy.Kernel.Ps
 		// How many processes share this space; the last one out frees it (changed under the scheduler lock)
 		public int Processes;
 
-		public ulong CommittedBytes => _committedPages * MemoryLayout.PageSize;
+		// What one process has committed, across its reservations
+		public ulong CommittedBytes(object owner)
+		{
+			ulong pages = 0;
+			Lock();
+			for (Region region = _regions; region != null; region = region.Next)
+			{
+				if (region.Owner == owner)
+					pages += region.CommittedPages;
+			}
+			Unlock();
+			return pages * MemoryLayout.PageSize;
+		}
 
 		// Reserves address space, at the given address (rounded down to the granularity) or wherever it fits, for the process owner; 0 on failure
 		public ulong Reserve(ulong address, ulong size, uint protect, RegionKind kind, object owner)
@@ -65,17 +77,17 @@ namespace Alloy.Kernel.Ps
 			return reserved;
 		}
 
-		public bool Commit(ulong address, ulong size, uint protect)
+		public bool Commit(object owner, ulong address, ulong size, uint protect)
 		{
 			if (!TryFlags(protect, out ulong flags))
 				return false;
 			Lock();
-			bool committed = CommitLocked(address, size, flags);
+			bool committed = CommitLocked(owner, address, size, flags);
 			Unlock();
 			return committed;
 		}
 
-		// VirtualAlloc: reserve, commit or both; returns the base, or 0
+		// VirtualAlloc: reserve, commit or both; returns the base, or 0; a reservation another process in the domain made is off limits
 		public ulong Allocate(object owner, ulong address, ulong size, uint type, uint protect)
 		{
 			if (!TryFlags(protect, out ulong flags) || size == 0)
@@ -85,41 +97,41 @@ namespace Alloy.Kernel.Ps
 			ulong result = 0;
 			if ((type & Memory.Reset) != 0)
 			{
-				result = Find(address) != null ? address & ~(MemoryLayout.PageSize - 1) : 0;
+				result = Find(address)?.Owner == owner ? address & ~(MemoryLayout.PageSize - 1) : 0;
 			}
 			else if ((type & Memory.Reserve) != 0)
 			{
 				result = ReserveLocked(address, AlignUp(size + (address & (Memory.AllocationGranularity - 1)), MemoryLayout.PageSize), protect, RegionKind.Private, owner);
-				if (result != 0 && (type & Memory.Commit) != 0 && !CommitLocked(result, size, flags))
+				if (result != 0 && (type & Memory.Commit) != 0 && !CommitLocked(owner, result, size, flags))
 				{
-					ReleaseLocked(result);
+					ReleaseLocked(owner, result);
 					result = 0;
 				}
 			}
 			else if ((type & Memory.Commit) != 0)
 			{
 				ulong start = address & ~(MemoryLayout.PageSize - 1);
-				result = CommitLocked(start, end - start, flags) ? start : 0;
+				result = CommitLocked(owner, start, end - start, flags) ? start : 0;
 			}
 			Unlock();
 			return result;
 		}
 
-		// VirtualFree: MEM_DECOMMIT a range, or MEM_RELEASE a whole reservation by its base (size 0)
-		public bool Free(ulong address, ulong size, uint type)
+		// VirtualFree: MEM_DECOMMIT a range, or MEM_RELEASE a whole reservation by its base (size 0), of the owner's own
+		public bool Free(object owner, ulong address, ulong size, uint type)
 		{
 			Lock();
 			bool freed = false;
 			if (type == Memory.Release && size == 0)
-				freed = ReleaseLocked(address);
+				freed = ReleaseLocked(owner, address);
 			else if (type == Memory.Decommit)
-				freed = DecommitLocked(address & ~(MemoryLayout.PageSize - 1), AlignUp(address + size, MemoryLayout.PageSize) - (address & ~(MemoryLayout.PageSize - 1)));
+				freed = DecommitLocked(owner, address & ~(MemoryLayout.PageSize - 1), AlignUp(address + size, MemoryLayout.PageSize) - (address & ~(MemoryLayout.PageSize - 1)));
 			Unlock();
 			return freed;
 		}
 
-		// Changes the protection of committed pages; returns the first page's old protection, or 0 if any page isn't committed
-		public unsafe uint Protect(ulong address, ulong size, uint protect)
+		// Changes the protection of committed pages the owner reserved; returns the first page's old protection, or 0 if any page isn't committed
+		public unsafe uint Protect(object owner, ulong address, ulong size, uint protect)
 		{
 			if (!TryFlags(protect, out ulong flags))
 				return 0;
@@ -128,7 +140,7 @@ namespace Alloy.Kernel.Ps
 			Lock();
 			uint old = 0;
 			Region region = Find(start);
-			if (region != null && end <= region.Base + region.Size)
+			if (region != null && region.Owner == owner && end <= region.Base + region.Size)
 			{
 				for (ulong page = start; page < end; page += MemoryLayout.PageSize)
 				{
@@ -190,7 +202,8 @@ namespace Alloy.Kernel.Ps
 		public unsafe bool MapPages(ulong address, ulong physical, ulong pages, PageFlags flags, bool owned)
 		{
 			Lock();
-			bool mapped = true;
+			Region region = Find(address);
+			bool mapped = region != null && address + pages * MemoryLayout.PageSize <= region.Base + region.Size;
 			for (ulong i = 0; i < pages && mapped; i++)
 			{
 				ulong* entry = Entry(address + i * MemoryLayout.PageSize, true);
@@ -198,7 +211,7 @@ namespace Alloy.Kernel.Ps
 				if (mapped)
 				{
 					if (owned && (*entry & Private) == 0)
-						_committedPages++;
+						region.CommittedPages++;
 					*entry = (physical + i * MemoryLayout.PageSize) | (ulong)(flags | PageFlags.Present | PageFlags.User) | (owned ? Private : 0);
 				}
 			}
@@ -234,7 +247,6 @@ namespace Alloy.Kernel.Ps
 				region = next;
 			}
 			_regions = null;
-			_committedPages = 0;
 		}
 
 		// Releases every reservation one process made, when it leaves a domain other processes still share
@@ -245,7 +257,7 @@ namespace Alloy.Kernel.Ps
 			{
 				Region next = region.Next;
 				if (region.Owner == owner)
-					ReleaseLocked(region.Base);
+					ReleaseLocked(owner, region.Base);
 				region = next;
 			}
 			Unlock();
@@ -293,12 +305,12 @@ namespace Alloy.Kernel.Ps
 			return start;
 		}
 
-		private unsafe bool CommitLocked(ulong address, ulong size, ulong flags)
+		private unsafe bool CommitLocked(object owner, ulong address, ulong size, ulong flags)
 		{
 			ulong start = address & ~(MemoryLayout.PageSize - 1);
 			ulong end = AlignUp(address + size, MemoryLayout.PageSize);
 			Region region = Find(start);
-			if (region == null || end > region.Base + region.Size || region.Kind == RegionKind.Mapped)
+			if (region == null || region.Owner != owner || end > region.Base + region.Size || region.Kind == RegionKind.Mapped)
 				return false;
 			for (ulong page = start; page < end; page += MemoryLayout.PageSize)
 			{
@@ -315,28 +327,28 @@ namespace Alloy.Kernel.Ps
 				if (physical == 0)
 					return false;
 				*entry = Leaf(physical, flags, Private);
-				_committedPages++;
+				region.CommittedPages++;
 			}
 			return true;
 		}
 
-		private bool DecommitLocked(ulong start, ulong size)
+		private bool DecommitLocked(object owner, ulong start, ulong size)
 		{
 			Region region = Find(start);
-			if (region == null || start + size > region.Base + region.Size)
+			if (region == null || region.Owner != owner || start + size > region.Base + region.Size)
 				return false;
 			for (ulong page = start; page < start + size; page += MemoryLayout.PageSize)
-				Unmap(page);
+				Unmap(region, page);
 			return true;
 		}
 
-		private bool ReleaseLocked(ulong address)
+		private bool ReleaseLocked(object owner, ulong address)
 		{
 			Region region = Find(address);
-			if (region == null || region.Base != address)
+			if (region == null || region.Owner != owner || region.Base != address)
 				return false;
 			for (ulong page = region.Base; page < region.Base + region.Size; page += MemoryLayout.PageSize)
-				Unmap(page);
+				Unmap(region, page);
 			if (_regions == region)
 			{
 				_regions = region.Next;
@@ -352,7 +364,7 @@ namespace Alloy.Kernel.Ps
 			return true;
 		}
 
-		private unsafe void Unmap(ulong page)
+		private unsafe void Unmap(Region region, ulong page)
 		{
 			ulong* entry = Entry(page, false);
 			if (entry == null || *entry == 0)
@@ -360,7 +372,7 @@ namespace Alloy.Kernel.Ps
 			if ((*entry & Private) != 0)
 			{
 				PhysicalMemory.Free(*entry & AddressMask, 1);
-				_committedPages--;
+				region.CommittedPages--;
 			}
 			*entry = 0;
 			Cpu.InvalidatePage((void*)page);

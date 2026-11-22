@@ -1,0 +1,15 @@
+# APIs safe C# could still reach raw memory or native code through; an app that uses one is not domain-safe (Directory.Build.targets)
+T:System.Runtime.InteropServices.Marshal;raw memory and native calls
+T:System.Runtime.InteropServices.NativeMemory;raw memory
+T:System.Runtime.InteropServices.NativeLibrary;native calls
+T:System.Runtime.InteropServices.DllImportAttribute;native calls
+T:System.Runtime.InteropServices.LibraryImportAttribute;native calls
+T:System.Runtime.CompilerServices.Unsafe;raw memory
+M:System.Runtime.InteropServices.MemoryMarshal.CreateSpan``1(``0@,System.Int32);a span over any reference
+M:System.Runtime.InteropServices.MemoryMarshal.CreateReadOnlySpan``1(``0@,System.Int32);a span over any reference
+M:System.Runtime.InteropServices.MemoryMarshal.GetReference``1(System.Span{``0});a reference past a span's bounds
+M:System.Runtime.InteropServices.MemoryMarshal.GetReference``1(System.ReadOnlySpan{``0});a reference past a span's bounds
+M:System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference``1(``0[]);a reference past an array's bounds
+M:System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(System.Array);a reference past an array's bounds
+T:System.IO.UnmanagedMemoryStream;raw memory
+T:System.IO.UnmanagedMemoryAccessor;raw memory

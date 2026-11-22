@@ -407,11 +407,11 @@ namespace Alloy.Kernel.Arch
 				}
 
 				case Syscall.VirtualFree:
-					return process.Space.Free(frame->A0, frame->A1, (uint)frame->A2) ? 0 : Error(SyscallError.InvalidArgument);
+					return process.Space.Free(process, frame->A0, frame->A1, (uint)frame->A2) ? 0 : Error(SyscallError.InvalidArgument);
 
 				case Syscall.VirtualProtect:
 				{
-					uint old = process.Space.Protect(frame->A0, frame->A1, (uint)frame->A2);
+					uint old = process.Space.Protect(process, frame->A0, frame->A1, (uint)frame->A2);
 					return old != 0 ? old : Error(SyscallError.InvalidArgument);
 				}
 
@@ -490,8 +490,11 @@ namespace Alloy.Kernel.Arch
 			KObject error = info.StdError == 0 ? null : process.Handles.Get(info.StdError);
 			if ((info.StdInput != 0 && input == null) || (info.StdOutput != 0 && output == null) || (info.StdError != 0 && error == null))
 				return Error(SyscallError.InvalidHandle);
-			KProcess child = KProcess.Create(commandLine.Slice(0, count), argument, process.CurrentDirectory, input, output, error, (info.Flags & StartFlags.JoinDomain) != 0 ? process : null);
-			return child == null ? Error(SyscallError.NotFound) : process.Handles.Add(child);
+			bool join = (info.Flags & StartFlags.JoinDomain) != 0;
+			if (join && !process.DomainSafe)
+				return Error(SyscallError.AccessDenied);
+			KProcess child = KProcess.Create(commandLine.Slice(0, count), argument, process.CurrentDirectory, input, output, error, join ? process : null);
+			return child == null ? Error(join ? SyscallError.AccessDenied : SyscallError.NotFound) : process.Handles.Add(child);
 		}
 
 		// A path from the caller made absolute against the process's current directory; false if it can't be read or is too long once resolved
