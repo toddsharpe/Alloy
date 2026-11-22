@@ -13,7 +13,7 @@ using Alloy.Text;
 
 namespace Alloy.Kernel.Ps
 {
-	// A user address space with its handles and threads; signaled once every thread has exited
+	// A program's handles and threads in an address space it may share with its domain; signaled once every thread has exited
 	internal sealed class KProcess : KObject
 	{
 		private const ulong MinimumStack = 256 * 1024;
@@ -33,7 +33,6 @@ namespace Alloy.Kernel.Ps
 		// Where this process's relative paths start, absolute and tidy; inherited from the parent, "/" for the first process
 		public string CurrentDirectory = "/";
 
-		private readonly ulong _root;
 		private ulong _imageBase;
 		private ulong _stackSize = MinimumStack;
 		private int _threadCount;
@@ -41,15 +40,17 @@ namespace Alloy.Kernel.Ps
 		private bool _exited;
 		private KProcess _next;
 
-		private KProcess(string name, ulong root)
+		private KProcess(string name, AddressSpace space)
 		{
 			Id = ++s_nextId;
 			Name = name;
-			_root = root;
-			Space = new AddressSpace(root);
+			Space = space;
+			ulong flags = Scheduler.Lock();
+			space.Processes++;
+			Scheduler.Unlock(flags);
 		}
 
-		public ulong Root => _root;
+		public ulong Root => Space.Root;
 
 		public override bool IsSignaled => _exited;
 
@@ -78,34 +79,39 @@ namespace Alloy.Kernel.Ps
 			return false;
 		}
 
-		// Loads a PE from the root file system into a fresh address space and starts its first thread; null if the image is unusable
-		public static KProcess Create(ReadOnlySpan<char> commandLine, ulong argument, ReadOnlySpan<char> currentDirectory, KObject stdInput = null, KObject stdOutput = null, KObject stdError = null)
+		// Loads a PE from the root file system into a fresh address space, or into domain's, and starts its first thread; null if the image is unusable
+		public static KProcess Create(ReadOnlySpan<char> commandLine, ulong argument, ReadOnlySpan<char> currentDirectory, KObject stdInput = null, KObject stdOutput = null, KObject stdError = null, KProcess domain = null)
 		{
 			int space = commandLine.IndexOf(' ');
 			Span<char> resolved = stackalloc char[300];
 			if (commandLine.Length == 0 || !TryResolve(currentDirectory, space < 0 ? commandLine : commandLine.Slice(0, space), resolved, out int pathLength, out byte[] data))
 				return null;
-			KProcess process = CreateFrom(resolved.Slice(0, pathLength), data, commandLine, argument, currentDirectory, stdInput, stdOutput, stdError);
+			KProcess process = CreateFrom(resolved.Slice(0, pathLength), data, commandLine, argument, currentDirectory, stdInput, stdOutput, stdError, domain);
 			Heap.Free(data);
 			return process;
 		}
 
-		private static unsafe KProcess CreateFrom(ReadOnlySpan<char> path, ReadOnlySpan<byte> file, ReadOnlySpan<char> commandLine, ulong argument, ReadOnlySpan<char> currentDirectory, KObject stdInput, KObject stdOutput, KObject stdError)
+		private static unsafe KProcess CreateFrom(ReadOnlySpan<char> path, ReadOnlySpan<byte> file, ReadOnlySpan<char> commandLine, ulong argument, ReadOnlySpan<char> currentDirectory, KObject stdInput, KObject stdOutput, KObject stdError, KProcess domain)
 		{
 			if (!PeImage.TryParse(file, out PeImage pe) || pe.Machine != PeImage.MachineAmd64 || pe.ImageBase < AddressSpace.UserStart || pe.ImageBase + pe.SizeOfImage > AddressSpace.UserEnd)
 				return null;
 
-			// The kernel lives entirely in PML4 slot 256, so sharing that one entry shares every kernel mapping, present and future
-			ulong root = PhysicalMemory.Allocate(1);
-			if (root == 0)
-				return null;
-			((ulong*)BootInfo.ToVirtual(root))[256] = ((ulong*)BootInfo.ToVirtual(KernelSpace.Root))[256];
+			AddressSpace space = domain?.Space;
+			if (space == null)
+			{
+				// The kernel lives entirely in PML4 slot 256, so sharing that one entry shares every kernel mapping, present and future
+				ulong root = PhysicalMemory.Allocate(1);
+				if (root == 0)
+					return null;
+				((ulong*)BootInfo.ToVirtual(root))[256] = ((ulong*)BootInfo.ToVirtual(KernelSpace.Root))[256];
+				space = new AddressSpace(root);
+			}
 			int slash = path.LastIndexOf('/');
-			KProcess process = new KProcess(new string(path.Slice(slash + 1)), root);
+			KProcess process = new KProcess(new string(path.Slice(slash + 1)), space);
 			process.CurrentDirectory = new string(currentDirectory);
 			process._stackSize = Math.Max(AlignUp(pe.SizeOfStackReserve, Memory.AllocationGranularity), MinimumStack);
 			if (!process.LoadImage(in pe) || !process.CreateProcessBlock(commandLine, stdInput, stdOutput, stdError)
-				|| process.StartThread(pe.ImageBase + pe.EntryPoint, argument, 0, false) == null)
+				|| process.StartThread(process._imageBase + pe.EntryPoint, argument, 0, false) == null)
 			{
 				process.Handles.CloseAll();
 				process.Destroy();
@@ -153,7 +159,7 @@ namespace Alloy.Kernel.Ps
 		// Maps physical pages this process doesn't own (sections, the framebuffer) somewhere free in its address space
 		public ulong MapShared(ulong physical, ulong pages, PageFlags flags)
 		{
-			ulong address = Space.Reserve(0, pages * MemoryLayout.PageSize, Memory.ReadWrite, RegionKind.Mapped);
+			ulong address = Space.Reserve(0, pages * MemoryLayout.PageSize, Memory.ReadWrite, RegionKind.Mapped, this);
 			if (address == 0 || !Space.MapPages(address, physical, pages, flags, false))
 				return 0;
 			return address;
@@ -163,8 +169,8 @@ namespace Alloy.Kernel.Ps
 		public KUserThread StartThread(ulong entry, ulong argument, ulong stackSize, bool suspended)
 		{
 			ulong reserve = (stackSize == 0 ? _stackSize : Math.Max(AlignUp(stackSize, Memory.AllocationGranularity), Memory.AllocationGranularity)) + MemoryLayout.PageSize;
-			ulong stack = Space.Reserve(0, reserve, Memory.ReadWrite, RegionKind.Private);
-			ulong teb = Space.Reserve(0, Teb.Pages * MemoryLayout.PageSize, Memory.ReadWrite, RegionKind.Private);
+			ulong stack = Space.Reserve(0, reserve, Memory.ReadWrite, RegionKind.Private, this);
+			ulong teb = Space.Reserve(0, Teb.Pages * MemoryLayout.PageSize, Memory.ReadWrite, RegionKind.Private, this);
 			if (stack == 0 || teb == 0 || !Space.Commit(stack + MemoryLayout.PageSize, reserve - MemoryLayout.PageSize, Memory.ReadWrite) || !Space.Commit(teb, Teb.Pages * MemoryLayout.PageSize, Memory.ReadWrite))
 				return null;
 			ulong stackTop = stack + reserve;
@@ -253,16 +259,21 @@ namespace Alloy.Kernel.Ps
 		}
 
 		// The image's pages go in one physically contiguous run, mapped section by section; every page stays owned by the process
+		// It lands at its preferred base when that is free, otherwise (another image of a shared domain sits there) relocated into a gap
 		private unsafe bool LoadImage(in PeImage pe)
 		{
 			ulong pages = MemoryLayout.PagesFor(pe.SizeOfImage);
+			ulong size = pages * MemoryLayout.PageSize;
 			ulong physical = PhysicalMemory.Allocate(pages);
 			if (physical == 0)
 				return false;
-			Span<byte> image = PhysicalMemory.Window(physical, pages * MemoryLayout.PageSize);
-			if (!pe.TryLoad(image) || PeImage.Relocate(image, pe.GetDirectory(PeImage.DirectoryBaseRelocation), pe.ImageBase, pe.ImageBase) < 0
-				|| Space.Reserve(pe.ImageBase, pages * MemoryLayout.PageSize, Memory.ExecuteWriteCopy, RegionKind.Image) != pe.ImageBase
-				|| !Space.MapPages(pe.ImageBase, physical, pages, PageFlags.NoExecute, true))
+			Span<byte> image = PhysicalMemory.Window(physical, size);
+			PeDataDirectory relocations = pe.GetDirectory(PeImage.DirectoryBaseRelocation);
+			ulong imageBase = Space.Reserve(pe.ImageBase, size, Memory.ExecuteWriteCopy, RegionKind.Image, this) == pe.ImageBase ? pe.ImageBase : 0;
+			if (imageBase == 0 && relocations.Size != 0)
+				imageBase = Space.Reserve(0, size, Memory.ExecuteWriteCopy, RegionKind.Image, this);
+			if (imageBase == 0 || !pe.TryLoad(image) || PeImage.Relocate(image, relocations, pe.ImageBase, imageBase) < 0
+				|| !Space.MapPages(imageBase, physical, pages, PageFlags.NoExecute, true))
 			{
 				PhysicalMemory.Free(physical, pages);
 				return false;
@@ -273,16 +284,16 @@ namespace Alloy.Kernel.Ps
 				if (section.VirtualSize == 0)
 					continue;
 				PageFlags flags = (section.IsWritable ? PageFlags.Writable : PageFlags.None) | (section.IsExecutable ? PageFlags.None : PageFlags.NoExecute);
-				Space.MapPages(pe.ImageBase + section.VirtualAddress, physical + section.VirtualAddress, MemoryLayout.PagesFor(section.VirtualSize), flags, true);
+				Space.MapPages(imageBase + section.VirtualAddress, physical + section.VirtualAddress, MemoryLayout.PagesFor(section.VirtualSize), flags, true);
 			}
-			_imageBase = pe.ImageBase;
+			_imageBase = imageBase;
 			return true;
 		}
 
 		// The PEB: the image base where Windows keeps it, then Alloy's parameters (standard handles, now the child's own, and the command line)
 		private bool CreateProcessBlock(ReadOnlySpan<char> commandLine, KObject stdInput, KObject stdOutput, KObject stdError)
 		{
-			Peb = Space.Reserve(0, MemoryLayout.PageSize, Memory.ReadWrite, RegionKind.Private);
+			Peb = Space.Reserve(0, MemoryLayout.PageSize, Memory.ReadWrite, RegionKind.Private, this);
 			if (Peb == 0 || !Space.Commit(Peb, MemoryLayout.PageSize, Memory.ReadWrite) || !Space.TryTranslate(Peb, out ulong physical))
 				return false;
 			Span<byte> block = PhysicalMemory.Window(physical, MemoryLayout.PageSize);
@@ -308,11 +319,20 @@ namespace Alloy.Kernel.Ps
 				BinaryPrimitives.WriteUInt64LittleEndian(PhysicalMemory.Window(physical, 8), value);
 		}
 
+		// This process's reservations go, and the address space itself once no process in the domain is left
 		private void Destroy()
 		{
+			ulong flags = Scheduler.Lock();
+			bool last = --Space.Processes == 0;
+			Scheduler.Unlock(flags);
+			if (!last)
+			{
+				Space.ReleaseOwned(this);
+				return;
+			}
 			Scheduler.UseKernelTables();
 			Space.Destroy();
-			PhysicalMemory.Free(_root, 1);
+			PhysicalMemory.Free(Space.Root, 1);
 		}
 
 		// Interrupts must be off

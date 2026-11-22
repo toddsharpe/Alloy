@@ -402,7 +402,7 @@ namespace Alloy.Kernel.Arch
 
 				case Syscall.VirtualAlloc:
 				{
-					ulong address = process.Space.Allocate(frame->A0, frame->A1, (uint)frame->A2, (uint)frame->A3);
+					ulong address = process.Space.Allocate(process, frame->A0, frame->A1, (uint)frame->A2, (uint)frame->A3);
 					return address == 0 ? Error(SyscallError.OutOfMemory) : (long)address;
 				}
 
@@ -490,7 +490,7 @@ namespace Alloy.Kernel.Arch
 			KObject error = info.StdError == 0 ? null : process.Handles.Get(info.StdError);
 			if ((info.StdInput != 0 && input == null) || (info.StdOutput != 0 && output == null) || (info.StdError != 0 && error == null))
 				return Error(SyscallError.InvalidHandle);
-			KProcess child = KProcess.Create(commandLine.Slice(0, count), argument, process.CurrentDirectory, input, output, error);
+			KProcess child = KProcess.Create(commandLine.Slice(0, count), argument, process.CurrentDirectory, input, output, error, (info.Flags & StartFlags.JoinDomain) != 0 ? process : null);
 			return child == null ? Error(SyscallError.NotFound) : process.Handles.Add(child);
 		}
 

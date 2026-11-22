@@ -88,12 +88,19 @@ namespace Alloy.Abi
 		Closed = 9,
 	}
 
-	// CreateProcess's optional fourth argument: handles of the caller's that become the child's standard streams (0 for none)
+	// CreateProcess's optional fourth argument: handles of the caller's that become the child's standard streams (0 for none), and StartFlags
 	public struct StartInfo
 	{
 		public ulong StdInput;
 		public ulong StdOutput;
 		public ulong StdError;
+		public ulong Flags;
+	}
+
+	public static class StartFlags
+	{
+		// The child shares the caller's address space, Singularity style: its image is relocated into a free gap
+		public const ulong JoinDomain = 1;
 	}
 
 	// One row of GetProcesses (MetalOS ProcessListEntry)
