@@ -86,7 +86,7 @@ namespace Alloy.Apps.IpcTest
 
 		private static int Client()
 		{
-			long across = Kernel.CreateProcess("bin/ipctest.exe", 1);
+			long across = Domain.StartIsolated("bin/ipctest.exe", 1);
 			double acrossUs = PingRounds("echo", across, out string text);
 
 			long within = Domain.Start("bin/ipctest.exe", 2);
