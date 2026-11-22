@@ -119,6 +119,22 @@ namespace Alloy.Kernel.Arch
 					return Error(SyscallError.InvalidHandle);
 				}
 
+				case Syscall.CreateDomain:
+				{
+					KDomain domain = KDomain.Create();
+					return domain == null ? Error(SyscallError.OutOfMemory) : process.Handles.Add(domain);
+				}
+
+				case Syscall.SetDefaultDomain:
+				{
+					if (process.Handles.Get(frame->A0) is not KDomain domain)
+						return Error(SyscallError.InvalidHandle);
+					domain.AddReference();
+					KDomain.Default?.Release();
+					KDomain.Default = domain;
+					return 0;
+				}
+
 				case Syscall.CreateProcess:
 					return CreateProcess(process, frame->A0, frame->A1, frame->A2, frame->A3);
 
@@ -490,11 +506,32 @@ namespace Alloy.Kernel.Arch
 			KObject error = info.StdError == 0 ? null : process.Handles.Get(info.StdError);
 			if ((info.StdInput != 0 && input == null) || (info.StdOutput != 0 && output == null) || (info.StdError != 0 && error == null))
 				return Error(SyscallError.InvalidHandle);
-			bool join = (info.Flags & StartFlags.JoinDomain) != 0;
-			if (join && !process.DomainSafe)
-				return Error(SyscallError.AccessDenied);
-			KProcess child = KProcess.Create(commandLine.Slice(0, count), argument, process.CurrentDirectory, input, output, error, join ? process : null);
-			return child == null ? Error(join ? SyscallError.AccessDenied : SyscallError.NotFound) : process.Handles.Add(child);
+			// The domain the caller named, its own with JoinDomain, the default unless it asked to be isolated; only the first two are refused rather than fallen back from
+			KDomain domain = null;
+			bool required = false;
+			if ((info.Flags & StartFlags.Isolate) == 0)
+			{
+				if (info.Domain != 0)
+				{
+					domain = process.Handles.Get(info.Domain) as KDomain;
+					if (domain == null)
+						return Error(SyscallError.InvalidHandle);
+					required = true;
+				}
+				else if ((info.Flags & StartFlags.JoinDomain) != 0)
+				{
+					if (!process.DomainSafe)
+						return Error(SyscallError.AccessDenied);
+					domain = process.Domain;
+					required = true;
+				}
+				else
+				{
+					domain = KDomain.Default;
+				}
+			}
+			KProcess child = KProcess.Create(commandLine.Slice(0, count), argument, process.CurrentDirectory, input, output, error, domain, required);
+			return child == null ? Error(required ? SyscallError.AccessDenied : SyscallError.NotFound) : process.Handles.Add(child);
 		}
 
 		// A path from the caller made absolute against the process's current directory; false if it can't be read or is too long once resolved

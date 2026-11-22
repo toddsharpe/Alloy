@@ -8,11 +8,33 @@ namespace Alloy.Sdk
 	// Processes that share this one's address space (StartFlags.JoinDomain), and the memory they hand each other by address
 	public static class Domain
 	{
+		// A new, empty domain; a handle, or a negative error
+		public static long Create() => SystemCall.Invoke(Syscall.CreateDomain);
+
+		// Makes a domain the one every plain CreateProcess of a domain-safe image goes to, system wide; init's call
+		public static long SetDefault(long domain) => SystemCall.Invoke(Syscall.SetDefaultDomain, (ulong)domain);
+
 		// Starts a program in this process's address space; a handle, or a negative error (AccessDenied unless both images are domain-safe)
 		public static long Start(string commandLine, ulong argument = 0)
 		{
 			StartInfo info = default;
 			info.Flags = StartFlags.JoinDomain;
+			return Kernel.CreateProcess(commandLine, argument, info);
+		}
+
+		// Starts a program in the given domain; AccessDenied if the image isn't domain-safe
+		public static long StartIn(long domain, string commandLine, ulong argument = 0)
+		{
+			StartInfo info = default;
+			info.Domain = (ulong)domain;
+			return Kernel.CreateProcess(commandLine, argument, info);
+		}
+
+		// Starts a program in an address space of its own, whatever the default domain is
+		public static long StartIsolated(string commandLine, ulong argument = 0)
+		{
+			StartInfo info = default;
+			info.Flags = StartFlags.Isolate;
 			return Kernel.CreateProcess(commandLine, argument, info);
 		}
 

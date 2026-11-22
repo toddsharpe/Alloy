@@ -23,7 +23,7 @@ Alloy boots as a Hyper-V Generation 2 guest and talks to the hypervisor's synthe
 
 ## Apps
 
-`init` starts the window manager, the network stack and a terminal. The terminal runs any program on the disk with its output piped into its window, and has `cd`, `pwd`, `ls`, `cat`, `write`, `append`, `mkdir`, `rm` and `mv` built in; each process inherits the current directory of the one that started it.
+`init` starts the window manager and the network stack together in a services domain, one address space the two share, then a terminal in the apps domain, where every program built under the safe-code policy runs by default; a program built with unsafe code gets an address space of its own, as `crash`, `gcstress` and `doom` do. The terminal runs any program on the disk with its output piped into its window, and has `cd`, `pwd`, `ls`, `cat`, `write`, `append`, `mkdir`, `rm` and `mv` built in; each process inherits the current directory of the one that started it.
 
 | App | What it is |
 |---|---|

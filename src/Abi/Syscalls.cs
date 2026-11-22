@@ -19,6 +19,8 @@ namespace Alloy.Abi
 		GetProcesses = 0x204,
 		SetExceptionDispatcher = 0x205,
 		GetExitCode = 0x206,
+		CreateDomain = 0x207,
+		SetDefaultDomain = 0x208,
 
 		Sleep = 0x300,
 		Yield = 0x301,
@@ -89,19 +91,24 @@ namespace Alloy.Abi
 		AccessDenied = 10,
 	}
 
-	// CreateProcess's optional fourth argument: handles of the caller's that become the child's standard streams (0 for none), and StartFlags
+	// CreateProcess's optional fourth argument: handles of the caller's that become the child's standard streams (0 for none), StartFlags, and a domain to start in
 	public struct StartInfo
 	{
 		public ulong StdInput;
 		public ulong StdOutput;
 		public ulong StdError;
 		public ulong Flags;
+		public ulong Domain;
 	}
 
+	// Where a new process's image goes: with no flag and no domain, the kernel's default domain if the image is domain-safe, else its own address space
 	public static class StartFlags
 	{
 		// The child shares the caller's address space, Singularity style: its image is relocated into a free gap
 		public const ulong JoinDomain = 1;
+
+		// The child gets an address space of its own whatever the default is
+		public const ulong Isolate = 2;
 	}
 
 	// One row of GetProcesses (MetalOS ProcessListEntry)

@@ -54,9 +54,6 @@ namespace Alloy.Kernel.Ps
 		// The domain's number, as ps shows it
 		public int Id { get; }
 
-		// How many processes share this space; the last one out frees it (changed under the scheduler lock)
-		public int Processes;
-
 		// What one process has committed, across its reservations
 		public ulong CommittedBytes(object owner)
 		{
@@ -345,6 +342,7 @@ namespace Alloy.Kernel.Ps
 				return false;
 			for (ulong page = start; page < start + size; page += MemoryLayout.PageSize)
 				Unmap(region, page);
+			PruneRange(Root, 4, start, start + size);
 			return true;
 		}
 
@@ -355,6 +353,7 @@ namespace Alloy.Kernel.Ps
 				return false;
 			for (ulong page = region.Base; page < region.Base + region.Size; page += MemoryLayout.PageSize)
 				Unmap(region, page);
+			PruneRange(Root, 4, region.Base, region.Base + region.Size);
 			if (_regions == region)
 			{
 				_regions = region.Next;
@@ -382,6 +381,34 @@ namespace Alloy.Kernel.Ps
 			}
 			*entry = 0;
 			Cpu.InvalidatePage((void*)page);
+		}
+
+		// Frees the page tables under this one that the unmapped range left empty, so a long-lived domain doesn't keep every table a departed process needed; true when this table is empty too
+		private unsafe bool PruneRange(ulong table, int level, ulong start, ulong end)
+		{
+			ulong* entries = Table(table);
+			if (level > 1)
+			{
+				ulong span = 1UL << (12 + 9 * (level - 1));
+				for (ulong address = start & ~(span - 1); address < end; address += span)
+				{
+					ulong* entry = &entries[(address >> (12 + 9 * (level - 1))) & 0x1FF];
+					if ((*entry & (ulong)PageFlags.Present) == 0)
+						continue;
+					ulong child = *entry & AddressMask;
+					if (PruneRange(child, level - 1, Math.Max(address, start), Math.Min(address + span, end)))
+					{
+						PhysicalMemory.Free(child, 1);
+						*entry = 0;
+					}
+				}
+			}
+			for (int i = 0; i < 512; i++)
+			{
+				if (entries[i] != 0)
+					return false;
+			}
+			return true;
 		}
 
 		private Region Find(ulong address)

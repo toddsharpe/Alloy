@@ -24,7 +24,7 @@ namespace Alloy.Kernel.Ps
 		public readonly int Id;
 		public readonly string Name;
 		public readonly HandleTable Handles = new HandleTable();
-		public readonly AddressSpace Space;
+		public readonly KDomain Domain;
 		public int ExitCode;
 		public bool Exiting;
 		public ulong ExceptionDispatcher;
@@ -43,15 +43,18 @@ namespace Alloy.Kernel.Ps
 		private bool _exited;
 		private KProcess _next;
 
-		private KProcess(string name, AddressSpace space)
+		private KProcess(string name, KDomain domain)
 		{
 			Id = ++s_nextId;
 			Name = name;
-			Space = space;
+			Domain = domain;
+			domain.AddReference();
 			ulong flags = Scheduler.Lock();
-			space.Processes++;
+			domain.Processes++;
 			Scheduler.Unlock(flags);
 		}
+
+		public AddressSpace Space => Domain.Space;
 
 		public ulong Root => Space.Root;
 
@@ -82,48 +85,48 @@ namespace Alloy.Kernel.Ps
 			return false;
 		}
 
-		// Loads a PE from the root file system into a fresh address space, or into domain's, and starts its first thread; null if the image is unusable
-		public static KProcess Create(ReadOnlySpan<char> commandLine, ulong argument, ReadOnlySpan<char> currentDirectory, KObject stdInput = null, KObject stdOutput = null, KObject stdError = null, KProcess domain = null)
+		// Loads a PE from the root file system and starts its first thread; null if the image is unusable
+		// It runs in domain when one is given and the image is domain-safe; an unsafe image gets its own address space, or null if the domain was required
+		public static KProcess Create(ReadOnlySpan<char> commandLine, ulong argument, ReadOnlySpan<char> currentDirectory, KObject stdInput = null, KObject stdOutput = null, KObject stdError = null, KDomain domain = null, bool required = false)
 		{
 			int space = commandLine.IndexOf(' ');
 			Span<char> resolved = stackalloc char[300];
 			if (commandLine.Length == 0 || !TryResolve(currentDirectory, space < 0 ? commandLine : commandLine.Slice(0, space), resolved, out int pathLength, out byte[] data))
 				return null;
-			KProcess process = CreateFrom(resolved.Slice(0, pathLength), data, commandLine, argument, currentDirectory, stdInput, stdOutput, stdError, domain);
+			KProcess process = CreateFrom(resolved.Slice(0, pathLength), data, commandLine, argument, currentDirectory, stdInput, stdOutput, stdError, domain, required);
 			Heap.Free(data);
 			return process;
 		}
 
-		private static unsafe KProcess CreateFrom(ReadOnlySpan<char> path, ReadOnlySpan<byte> file, ReadOnlySpan<char> commandLine, ulong argument, ReadOnlySpan<char> currentDirectory, KObject stdInput, KObject stdOutput, KObject stdError, KProcess domain)
+		private static unsafe KProcess CreateFrom(ReadOnlySpan<char> path, ReadOnlySpan<byte> file, ReadOnlySpan<char> commandLine, ulong argument, ReadOnlySpan<char> currentDirectory, KObject stdInput, KObject stdOutput, KObject stdError, KDomain domain, bool required)
 		{
 			if (!PeImage.TryParse(file, out PeImage pe) || pe.Machine != PeImage.MachineAmd64 || pe.ImageBase < AddressSpace.UserStart || pe.ImageBase + pe.SizeOfImage > AddressSpace.UserEnd)
 				return null;
 
-			// Only images that passed the safe-code policy join a domain, and only one that passed may start one
-			if (domain != null && (!pe.IsDomainSafe || !domain.DomainSafe))
+			// Only images that passed the safe-code policy share a domain
+			if (domain != null && !pe.IsDomainSafe)
 			{
-				SpanWriter line = new SpanWriter(stackalloc char[160]);
-				line.Append("Process ");
-				line.Append(domain.Name);
-				line.Append(" may not share its address space with ");
-				line.Append(path);
-				line.Append(pe.IsDomainSafe ? ": it was not built domain-safe itself" : ": that image was not built domain-safe");
-				Log.WriteLine(ref line);
-				return null;
-			}
-
-			AddressSpace space = domain?.Space;
-			if (space == null)
-			{
-				// The kernel lives entirely in PML4 slot 256, so sharing that one entry shares every kernel mapping, present and future
-				ulong root = PhysicalMemory.Allocate(1);
-				if (root == 0)
+				if (required)
+				{
+					SpanWriter line = new SpanWriter(stackalloc char[160]);
+					line.Append("Process ");
+					line.Append(path);
+					line.Append(" may not join domain ");
+					line.Append(domain.Space.Id);
+					line.Append(": the image was not built domain-safe");
+					Log.WriteLine(ref line);
 					return null;
-				((ulong*)BootInfo.ToVirtual(root))[256] = ((ulong*)BootInfo.ToVirtual(KernelSpace.Root))[256];
-				space = new AddressSpace(root);
+				}
+				domain = null;
+			}
+			if (domain == null)
+			{
+				domain = KDomain.Create();
+				if (domain == null)
+					return null;
 			}
 			int slash = path.LastIndexOf('/');
-			KProcess process = new KProcess(new string(path.Slice(slash + 1)), space);
+			KProcess process = new KProcess(new string(path.Slice(slash + 1)), domain);
 			process.CurrentDirectory = new string(currentDirectory);
 			process.DomainSafe = pe.IsDomainSafe;
 			process._stackSize = Math.Max(AlignUp(pe.SizeOfStackReserve, Memory.AllocationGranularity), MinimumStack);
@@ -337,20 +340,14 @@ namespace Alloy.Kernel.Ps
 				BinaryPrimitives.WriteUInt64LittleEndian(PhysicalMemory.Window(physical, 8), value);
 		}
 
-		// This process's reservations go, and the address space itself once no process in the domain is left
+		// This process's reservations go, and the domain itself with the last reference to it (KDomain.Close)
 		private void Destroy()
 		{
+			Space.ReleaseOwned(this);
 			ulong flags = Scheduler.Lock();
-			bool last = --Space.Processes == 0;
+			Domain.Processes--;
 			Scheduler.Unlock(flags);
-			if (!last)
-			{
-				Space.ReleaseOwned(this);
-				return;
-			}
-			Scheduler.UseKernelTables();
-			Space.Destroy();
-			PhysicalMemory.Free(Space.Root, 1);
+			Domain.Release();
 		}
 
 		// Interrupts must be off

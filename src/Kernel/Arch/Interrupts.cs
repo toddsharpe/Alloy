@@ -136,6 +136,14 @@ namespace Alloy.Kernel.Arch
 				line.Append(", address 0x");
 				line.AppendHex(Alloy.Arch.X64.Cpu.ReadCr2(), 16);
 			}
+			if (user != null && user.Process.Domain.Processes > 1)
+			{
+				line.Append("; it shared domain ");
+				line.Append(user.Process.Domain.Space.Id);
+				line.Append(" with ");
+				line.Append(user.Process.Domain.Processes - 1);
+				line.Append(" other process(es), whose memory it may have damaged");
+			}
 			Log.WriteLine(ref line);
 			if (user == null)
 				Bugcheck.Fatal(frame, "user fault without a process");
