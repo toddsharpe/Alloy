@@ -86,6 +86,7 @@ namespace Alloy.Abi
 		Timeout = 7,
 		Busy = 8,
 		Closed = 9,
+		AccessDenied = 10,
 	}
 
 	// CreateProcess's optional fourth argument: handles of the caller's that become the child's standard streams (0 for none), and StartFlags

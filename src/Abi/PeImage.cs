@@ -54,6 +54,16 @@ namespace Alloy.Abi
 
 		public ushort Subsystem => Read<ushort>(_file, _optionalHeader + 68);
 
+		// The image version the linker writes from /VERSION; src/Apps links an app that passed the safe-code policy as 1.1, which lets it share a domain
+		public const ushort DomainSafeMajor = 1;
+		public const ushort DomainSafeMinor = 1;
+
+		public ushort MajorImageVersion => Read<ushort>(_file, _optionalHeader + 44);
+
+		public ushort MinorImageVersion => Read<ushort>(_file, _optionalHeader + 46);
+
+		public bool IsDomainSafe => MajorImageVersion == DomainSafeMajor && MinorImageVersion == DomainSafeMinor;
+
 		public static bool TryParse(ReadOnlySpan<byte> file, out PeImage image) => TryParse(file, false, out image);
 
 		// Parses an image already laid out at its RVAs (SizeOfImage bytes), so raw file offsets aren't checked

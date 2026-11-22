@@ -15,6 +15,8 @@
 		<ImplicitUsings>disable</ImplicitUsings>
 		<!-- Unsafe code is the SDK's (the syscall boundary and mapped memory) and crash's (a fault on purpose); every other app is safe code -->
 		<AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+		<!-- The safe-code policy (Directory.Build.targets): no unsafe blocks and none of BannedSymbols.txt; an app that passes may share an address space with others that did -->
+		<AlloyDomainSafe>true</AlloyDomainSafe>
 		<GenerateDocumentationFile>false</GenerateDocumentationFile>
 
 		<!-- The same runtime pack version as the pinned ILC (src/Directory.Build.props) -->
