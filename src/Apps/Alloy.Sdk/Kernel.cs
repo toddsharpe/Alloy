@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using Alloy.Abi;
 
 namespace Alloy.Sdk
@@ -10,6 +11,12 @@ namespace Alloy.Sdk
 
 		// The value the parent passed to CreateProcess, in rcx at process start
 		public static ulong ProcessArgument => SystemCall.PhxGetProcessArgument();
+
+		// Where this image was loaded: the linker's base, or a gap the kernel relocated it into as a second image in a shared domain
+		public static ulong ImageBase => (ulong)GetModuleHandleW(0);
+
+		[DllImport("*", EntryPoint = "GetModuleHandleW", ExactSpelling = true)]
+		private static extern nint GetModuleHandleW(nint name);
 
 		// Milliseconds since boot
 		public static ulong TickCount => (ulong)SystemCall.Invoke(Syscall.GetTickCount);

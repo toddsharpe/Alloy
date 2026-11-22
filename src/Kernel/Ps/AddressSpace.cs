@@ -20,10 +20,11 @@ namespace Alloy.Kernel.Ps
 		public ulong Size;
 		public uint AllocationProtect;
 		public RegionKind Kind;
+		public object Owner;
 		public Region Next;
 	}
 
-	// A process's user half with Windows' VirtualAlloc semantics: reserve is bookkeeping, commit maps zeroed pages, decommit and release free them
+	// The user half shared by the processes of one domain, with Windows' VirtualAlloc semantics: reserve is bookkeeping, commit maps zeroed pages, decommit and release free them
 	internal sealed class AddressSpace
 	{
 		public const ulong UserStart = 0x10000;
@@ -35,26 +36,31 @@ namespace Alloy.Kernel.Ps
 		private const ulong Private = 1UL << 9;
 		private const ulong NoAccess = 1UL << 10;
 
-		private readonly ulong _root;
 		private readonly KEvent _lock = new KEvent(false, true);
 		private Region _regions;
 		private ulong _committedPages;
 
 		public AddressSpace(ulong root)
 		{
-			_root = root;
+			Root = root;
 		}
+
+		// The PML4 every process in the domain runs on
+		public ulong Root { get; }
+
+		// How many processes share this space; the last one out frees it (changed under the scheduler lock)
+		public int Processes;
 
 		public ulong CommittedBytes => _committedPages * MemoryLayout.PageSize;
 
-		// Reserves address space, at the given address (rounded down to the granularity) or wherever it fits; 0 on failure
-		public ulong Reserve(ulong address, ulong size, uint protect, RegionKind kind)
+		// Reserves address space, at the given address (rounded down to the granularity) or wherever it fits, for the process owner; 0 on failure
+		public ulong Reserve(ulong address, ulong size, uint protect, RegionKind kind, object owner)
 		{
 			size = AlignUp(size, MemoryLayout.PageSize);
 			if (size == 0 || size > UserEnd)
 				return 0;
 			Lock();
-			ulong reserved = ReserveLocked(address, size, protect, kind);
+			ulong reserved = ReserveLocked(address, size, protect, kind, owner);
 			Unlock();
 			return reserved;
 		}
@@ -70,7 +76,7 @@ namespace Alloy.Kernel.Ps
 		}
 
 		// VirtualAlloc: reserve, commit or both; returns the base, or 0
-		public ulong Allocate(ulong address, ulong size, uint type, uint protect)
+		public ulong Allocate(object owner, ulong address, ulong size, uint type, uint protect)
 		{
 			if (!TryFlags(protect, out ulong flags) || size == 0)
 				return 0;
@@ -83,7 +89,7 @@ namespace Alloy.Kernel.Ps
 			}
 			else if ((type & Memory.Reserve) != 0)
 			{
-				result = ReserveLocked(address, AlignUp(size + (address & (Memory.AllocationGranularity - 1)), MemoryLayout.PageSize), protect, RegionKind.Private);
+				result = ReserveLocked(address, AlignUp(size + (address & (Memory.AllocationGranularity - 1)), MemoryLayout.PageSize), protect, RegionKind.Private, owner);
 				if (result != 0 && (type & Memory.Commit) != 0 && !CommitLocked(result, size, flags))
 				{
 					ReleaseLocked(result);
@@ -214,7 +220,7 @@ namespace Alloy.Kernel.Ps
 		// Frees every page this process owns, then its page tables; the caller has switched to the kernel's tables
 		public unsafe void Destroy()
 		{
-			ulong* pml4 = Table(_root);
+			ulong* pml4 = Table(Root);
 			for (int i = 0; i < 256; i++)
 			{
 				if ((pml4[i] & (ulong)PageFlags.Present) != 0)
@@ -231,6 +237,20 @@ namespace Alloy.Kernel.Ps
 			_committedPages = 0;
 		}
 
+		// Releases every reservation one process made, when it leaves a domain other processes still share
+		public void ReleaseOwned(object owner)
+		{
+			Lock();
+			for (Region region = _regions; region != null;)
+			{
+				Region next = region.Next;
+				if (region.Owner == owner)
+					ReleaseLocked(region.Base);
+				region = next;
+			}
+			Unlock();
+		}
+
 		// A wait interrupted by process termination returns early, so keep waiting until the lock is really ours
 		private void Lock()
 		{
@@ -241,7 +261,7 @@ namespace Alloy.Kernel.Ps
 
 		private void Unlock() => _lock.Signal();
 
-		private ulong ReserveLocked(ulong address, ulong size, uint protect, RegionKind kind)
+		private ulong ReserveLocked(ulong address, ulong size, uint protect, RegionKind kind, object owner)
 		{
 			ulong start;
 			if (address != 0)
@@ -256,7 +276,7 @@ namespace Alloy.Kernel.Ps
 				if (start == 0)
 					return 0;
 			}
-			Region region = new Region { Base = start, Size = size, AllocationProtect = protect, Kind = kind };
+			Region region = new Region { Base = start, Size = size, AllocationProtect = protect, Kind = kind, Owner = owner };
 			if (_regions == null || _regions.Base > start)
 			{
 				region.Next = _regions;
@@ -438,7 +458,7 @@ namespace Alloy.Kernel.Ps
 		// The leaf entry for a page, creating the tables above it when asked; user tables stay 4 KB pages
 		private unsafe ulong* Entry(ulong address, bool create)
 		{
-			ulong table = _root;
+			ulong table = Root;
 			for (int level = 4; level > 1; level--)
 			{
 				ulong* entry = &Table(table)[(address >> (12 + 9 * (level - 1))) & 0x1FF];
