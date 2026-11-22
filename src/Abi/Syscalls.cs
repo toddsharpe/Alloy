@@ -113,6 +113,8 @@ namespace Alloy.Abi
 		public uint Threads;
 		public ulong VirtualSize;
 		public NameBytes Name;
+		public uint Domain;
+		public uint Reserved;
 	}
 
 	// The process name as ASCII, NUL padded
