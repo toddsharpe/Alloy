@@ -1,4 +1,6 @@
 using System;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Alloy.Abi;
 
 namespace Alloy.Sdk
@@ -13,6 +15,9 @@ namespace Alloy.Sdk
 			info.Flags = StartFlags.JoinDomain;
 			return Kernel.CreateProcess(commandLine, argument, info);
 		}
+
+		// A buffer whose address stays valid for this process's life, to hand to another process in the domain by value in a message
+		public static DomainBuffer Allocate(int length) => new DomainBuffer(length);
 
 		// Memory another process in the domain handed over by address; the range must be committed, so a stale address throws instead of faulting
 		public static unsafe Memory<byte> View(ulong address, int length)
@@ -34,5 +39,23 @@ namespace Alloy.Sdk
 			}
 			return true;
 		}
+	}
+
+	// A pinned array and its address: the sender keeps the object alive, the receiver reaches it through Domain.View
+	public sealed class DomainBuffer
+	{
+		private readonly byte[] _array;
+
+		internal unsafe DomainBuffer(int length)
+		{
+			_array = GC.AllocateArray<byte>(length, pinned: true);
+			Address = (ulong)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(_array));
+		}
+
+		public ulong Address { get; }
+
+		public Memory<byte> Memory => _array;
+
+		public Span<byte> Span => _array;
 	}
 }

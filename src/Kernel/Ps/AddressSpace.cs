@@ -37,16 +37,22 @@ namespace Alloy.Kernel.Ps
 		private const ulong Private = 1UL << 9;
 		private const ulong NoAccess = 1UL << 10;
 
+		private static int s_nextId;
+
 		private readonly KEvent _lock = new KEvent(false, true);
 		private Region _regions;
 
 		public AddressSpace(ulong root)
 		{
 			Root = root;
+			Id = ++s_nextId;
 		}
 
 		// The PML4 every process in the domain runs on
 		public ulong Root { get; }
+
+		// The domain's number, as ps shows it
+		public int Id { get; }
 
 		// How many processes share this space; the last one out frees it (changed under the scheduler lock)
 		public int Processes;

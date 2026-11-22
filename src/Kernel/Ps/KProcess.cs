@@ -165,6 +165,7 @@ namespace Alloy.Kernel.Ps
 				entry.Id = (uint)process.Id;
 				entry.Threads = (uint)process._threadCount;
 				entry.VirtualSize = process.Space.CommittedBytes(process);
+				entry.Domain = (uint)process.Space.Id;
 				Span<byte> name = entry.Name;
 				for (int i = 0; i < process.Name.Length && i < ProcessEntry.MaxName - 1; i++)
 					name[i] = (byte)process.Name[i];
