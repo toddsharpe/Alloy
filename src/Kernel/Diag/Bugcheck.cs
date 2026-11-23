@@ -68,6 +68,11 @@ namespace Alloy.Kernel.Diag
 			line.AppendHex(frame->ErrorCode);
 			line.Append(") at ");
 			AppendSymbol(ref line, frame->Rip);
+			if (Ke.KProcessor.Ready)
+			{
+				line.Append(" on processor ");
+				line.Append(Ke.KProcessor.Current.Index);
+			}
 			Emit(ref line, fatal);
 
 			if (frame->Vector == Interrupts.PageFault)

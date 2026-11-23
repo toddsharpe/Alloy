@@ -1,4 +1,4 @@
-using System.Runtime;
+﻿using System.Runtime;
 using System.Runtime.CompilerServices;
 using Alloy.Arch.X64;
 
@@ -19,38 +19,18 @@ namespace Alloy.Kernel.Arch
 		public const int IstDebug = 3;
 		public const int IstMachineCheck = 4;
 
-		private const int TssSize = 104;
+		public const int TssSize = 104;
+		public const int GdtSize = 8 * 8;
 		private const int TssRsp0Offset = 4;
 		private const int TssIstOffset = 36;
 
-		private static unsafe byte* s_tss;
-
+		// The boot processor's tables live in the kernel image (Arch.asm); a started processor's come from the heap (Allocate)
 		public static unsafe void Initialize()
 		{
-			ulong* gdt = (ulong*)PhxGdt();
-			gdt[0] = 0;
-			gdt[1] = 0x00AF9A000000FFFF;
-			gdt[2] = 0x00CF92000000FFFF;
-			gdt[3] = 0x00CFFA000000FFFF;
-			gdt[4] = 0x00CFF2000000FFFF;
-			gdt[5] = 0x00AFFA000000FFFF;
-
-			s_tss = PhxTss();
-			new System.Span<byte>(s_tss, TssSize).Clear();
-			*(ushort*)(s_tss + 102) = TssSize;
 			nuint stackSize;
 			byte* stacks = PhxIstStacks(&stackSize);
-			for (int ist = 1; ist <= 4; ist++)
-				*(ulong*)(s_tss + TssIstOffset + (ist - 1) * 8) = (ulong)(stacks + (nuint)ist * stackSize);
-
-			ulong tss = (ulong)s_tss;
-			gdt[6] = (TssSize - 1) | ((tss & 0xFFFFFF) << 16) | (0x89UL << 40) | (((tss >> 24) & 0xFF) << 56);
-			gdt[7] = tss >> 32;
-
-			byte* gdtr = stackalloc byte[10];
-			Describe(gdtr, PhxGdt(), 8 * 8);
-			PhxLoadGdt(gdtr);
-			PhxLoadTss(TaskState);
+			Build(PhxGdt(), PhxTss(), stacks, stackSize);
+			Load(PhxGdt(), PhxTss());
 
 			ulong* idt = (ulong*)PhxIdt();
 			ulong* stubs = PhxIsrTable();
@@ -67,8 +47,61 @@ namespace Alloy.Kernel.Arch
 			PhxLoadIdt(idtr);
 		}
 
-		// The stack the CPU switches to when an interrupt or syscall arrives from ring 3
-		public static unsafe void SetKernelStack(ulong rsp0) => *(ulong*)(s_tss + TssRsp0Offset) = rsp0;
+		// Fills a GDT in MetalOS's order and a TSS whose IST slots point into four stacks of stackSize each
+		private static unsafe void Build(void* gdtMemory, byte* tss, byte* stacks, nuint stackSize)
+		{
+			ulong* gdt = (ulong*)gdtMemory;
+			gdt[0] = 0;
+			gdt[1] = 0x00AF9A000000FFFF;
+			gdt[2] = 0x00CF92000000FFFF;
+			gdt[3] = 0x00CFFA000000FFFF;
+			gdt[4] = 0x00CFF2000000FFFF;
+			gdt[5] = 0x00AFFA000000FFFF;
+
+			new System.Span<byte>(tss, TssSize).Clear();
+			*(ushort*)(tss + 102) = TssSize;
+			for (int ist = 1; ist <= 4; ist++)
+				*(ulong*)(tss + TssIstOffset + (ist - 1) * 8) = (ulong)(stacks + (nuint)ist * stackSize);
+
+			ulong address = (ulong)tss;
+			gdt[6] = (TssSize - 1) | ((address & 0xFFFFFF) << 16) | (0x89UL << 40) | (((address >> 24) & 0xFF) << 56);
+			gdt[7] = address >> 32;
+		}
+
+		// Tables for another processor: its GDT and TSS in one heap block, its IST stacks in another; the IDT is shared
+		public static unsafe void Allocate(out byte* gdt, out byte* tss)
+		{
+			nuint stackSize;
+			PhxIstStacks(&stackSize);
+			gdt = (byte*)Mm.Heap.Allocate(GdtSize + TssSize + 16);
+			tss = gdt + GdtSize;
+			byte* stacks = (byte*)Alloy.Abi.BootInfo.ToVirtual(Mm.PhysicalMemory.Allocate(Alloy.Abi.MemoryLayout.PagesFor(4 * stackSize)));
+			Build(gdt, tss, stacks, stackSize);
+		}
+
+		// Loads a processor's own GDT and TSS and the shared IDT, on that processor
+		public static unsafe void Load(void* gdt, byte* tss)
+		{
+			byte* gdtr = stackalloc byte[10];
+			Describe(gdtr, gdt, GdtSize);
+			PhxLoadGdt(gdtr);
+			PhxLoadTss(TaskState);
+			if (gdt != PhxGdt())
+			{
+				byte* idtr = stackalloc byte[10];
+				Describe(idtr, PhxIdt(), 256 * 16);
+				PhxLoadIdt(idtr);
+			}
+		}
+
+		public static unsafe void* BootGdt => PhxGdt();
+
+		public static unsafe byte* BootTss => PhxTss();
+
+		public static unsafe void* Idt => PhxIdt();
+
+		// The stack this processor switches to when an interrupt or syscall arrives from ring 3
+		public static unsafe void SetKernelStack(ulong rsp0) => *(ulong*)(Ke.KProcessor.Current.Tss + TssRsp0Offset) = rsp0;
 
 		// The 10-byte limit and base operand of lgdt and lidt
 		private static unsafe void Describe(byte* register, void* table, int size)

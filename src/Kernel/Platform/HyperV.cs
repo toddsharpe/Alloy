@@ -32,7 +32,11 @@ namespace Alloy.Kernel.Platform
 
 		private const ulong CallPostMessage = 0x5C;
 		private const ulong CallSignalEvent = 0x5D;
+		private const ulong CallStartVirtualProcessor = 0x99;
 		private const ulong FastCall = 1UL << 16;
+		private const uint MsrVpIndex = 0x40000002;
+		private const uint MsrPat = 0x277;
+		private const uint MsrEfer = 0xC0000080;
 
 		public const int MessageSlotSize = 256;
 		public const int MessagePayloadSize = 240;
@@ -176,6 +180,53 @@ namespace Alloy.Kernel.Platform
 		public static ushort SignalEvent(uint connectionId, ushort flag) => (ushort)Hypercall(CallSignalEvent | FastCall, connectionId | ((ulong)flag << 32), 0);
 
 		public static unsafe ulong Hypercall(ulong control, ulong input, ulong output) => PhxHypercall(control, input, output, s_hypercallPage);
+
+		// This processor's index in the partition
+		public static uint VpIndex => (uint)Cpu.ReadMsr(MsrVpIndex);
+
+		// HvCallStartVirtualProcessor (TLFS): the processor starts in long mode at rip with this one's control registers, the given tables and stack; the status, 0 on success
+		public static unsafe ushort StartVirtualProcessor(uint vpIndex, ulong rip, ulong rsp, void* gdt, int gdtSize, byte* tss, void* idt)
+		{
+			ulong page = PhysicalMemory.Allocate(1);
+			byte* input = (byte*)BootInfo.ToVirtual(page);
+			*(ulong*)input = ulong.MaxValue;
+			*(uint*)(input + 8) = vpIndex;
+			byte* context = input + 16;
+			*(ulong*)context = rip;
+			*(ulong*)(context + 8) = rsp;
+			*(ulong*)(context + 16) = 2;
+
+			// Segments: base, limit, selector, attributes; code is long-mode 0xA09B and data 0xC093, as a 64-bit kernel describes them
+			Segment(context + 24, 0, 0xFFFFFFFF, Arch.Descriptors.KernelCode, 0xA09B);
+			for (int i = 1; i <= 5; i++)
+				Segment(context + 24 + i * 16, 0, 0xFFFFFFFF, Arch.Descriptors.KernelData, 0xC093);
+			Segment(context + 24 + 6 * 16, (ulong)tss, (uint)Arch.Descriptors.TssSize - 1, Arch.Descriptors.TaskState, 0x8B);
+			Segment(context + 24 + 7 * 16, 0, 0, 0, 0x82);
+
+			// Table registers: three pad words, the limit, the base
+			*(ushort*)(context + 152 + 6) = (ushort)(256 * 16 - 1);
+			*(ulong*)(context + 152 + 8) = (ulong)idt;
+			*(ushort*)(context + 168 + 6) = (ushort)(gdtSize - 1);
+			*(ulong*)(context + 168 + 8) = (ulong)gdt;
+
+			*(ulong*)(context + 184) = Cpu.ReadMsr(MsrEfer);
+			*(ulong*)(context + 192) = Cpu.ReadCr0();
+			*(ulong*)(context + 200) = Cpu.ReadCr3();
+			*(ulong*)(context + 208) = Cpu.ReadCr4();
+			*(ulong*)(context + 216) = Cpu.ReadMsr(MsrPat);
+
+			ushort status = (ushort)Hypercall(CallStartVirtualProcessor, page, 0);
+			PhysicalMemory.Free(page, 1);
+			return status;
+		}
+
+		private static unsafe void Segment(byte* at, ulong baseAddress, uint limit, ushort selector, ushort attributes)
+		{
+			*(ulong*)at = baseAddress;
+			*(uint*)(at + 8) = limit;
+			*(ushort*)(at + 12) = selector;
+			*(ushort*)(at + 14) = attributes;
+		}
 
 		private static ulong MultiplyHigh(ulong a, ulong b)
 		{

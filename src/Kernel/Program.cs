@@ -85,6 +85,7 @@ namespace Alloy.Kernel
 			line.Append(Scheduler.TickHz);
 			line.Append(" Hz STIMER0 tick");
 			Log.WriteLine(ref line);
+			KProcessor.StartSecondaries();
 
 			bool passed = SelfTest.Run();
 			if (HasArgument(info, "bugcheck-test"))
@@ -208,16 +209,8 @@ namespace Alloy.Kernel
 		// Write protection always; SMEP and SMAP when the CPU has them, so ring 0 can't run or touch user pages by accident
 		private static void EnableProtection()
 		{
-			Cpu.WriteCr0(Cpu.ReadCr0() | Cr0WriteProtect);
-			CpuIdResult features = Cpu.CpuId(7);
-			ulong cr4 = Cpu.ReadCr4();
-			bool smep = (features.Ebx & (1u << 7)) != 0;
-			bool smap = (features.Ebx & (1u << 20)) != 0;
-			if (smep)
-				cr4 |= Cr4Smep;
-			if (smap)
-				cr4 |= Cr4Smap;
-			Cpu.WriteCr4(cr4);
+			bool smep = Protect();
+			bool smap = (Cpu.ReadCr4() & Cr4Smap) != 0;
 
 			SpanWriter line = new SpanWriter(stackalloc char[96]);
 			line.Append("Protection: WP, NX");
@@ -225,6 +218,28 @@ namespace Alloy.Kernel
 			line.Append(smap ? ", SMAP" : "");
 			line.Append(s_avx ? "; XSAVE with AVX" : "; XSAVE");
 			Log.WriteLine(ref line);
+		}
+
+		private static bool Protect()
+		{
+			Cpu.WriteCr0(Cpu.ReadCr0() | Cr0WriteProtect);
+			CpuIdResult features = Cpu.CpuId(7);
+			ulong cr4 = Cpu.ReadCr4();
+			bool smep = (features.Ebx & (1u << 7)) != 0;
+			if (smep)
+				cr4 |= Cr4Smep;
+			if ((features.Ebx & (1u << 20)) != 0)
+				cr4 |= Cr4Smap;
+			Cpu.WriteCr4(cr4);
+			return smep;
+		}
+
+		// What every processor sets for itself: XSAVE with the same components as the boot processor, then the protection bits
+		internal static void EnableProcessorFeatures()
+		{
+			Cpu.WriteCr4(Cpu.ReadCr4() | Cr4OsXsave);
+			Cpu.WriteXcr0(s_avx ? Xcr0X87Sse | Xcr0Avx : Xcr0X87Sse);
+			Protect();
 		}
 
 		private static unsafe bool HasArgument(BootInfo* info, string argument)
