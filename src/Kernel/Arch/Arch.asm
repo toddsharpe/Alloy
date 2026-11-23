@@ -3,6 +3,7 @@
 EXTERN KiInterruptDispatch:PROC
 EXTERN KiSystemCall:PROC
 EXTERN KiThreadStarted:PROC
+EXTERN KiProcessorEntry:PROC
 
 ISTACK_SIZE EQU 2000h
 
@@ -304,6 +305,19 @@ PhxCpuBlock PROC
 	mov rax, gs:[0]
 	ret
 PhxCpuBlock ENDP
+
+; A started processor's first instructions (KProcessor.StartSecondaries): on the stack the boot processor gave it, into managed code that never returns
+PhxProcessorStart PROC
+	and rsp, -16
+	sub rsp, 32
+	call KiProcessorEntry
+	ud2
+PhxProcessorStart ENDP
+
+PhxProcessorStartAddress PROC
+	lea rax, PhxProcessorStart
+	ret
+PhxProcessorStartAddress ENDP
 
 ; void PhxResumeUser(InterruptFrame* frame): enters ring 3 from a frame built at the top of the thread's kernel stack
 PhxResumeUser PROC

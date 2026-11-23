@@ -1,7 +1,12 @@
 ﻿using System.Runtime;
 using System.Runtime.CompilerServices;
+using System.Threading;
+using Alloy.Abi;
 using Alloy.Arch.X64;
 using Alloy.Kernel.Arch;
+using Alloy.Kernel.Mm;
+using Alloy.Kernel.Platform;
+using Alloy.Text;
 
 namespace Alloy.Kernel.Ke
 {
@@ -20,14 +25,25 @@ namespace Alloy.Kernel.Ke
 		private const uint GsBaseMsr = 0xC0000101;
 		public const int Maximum = 64;
 
+		private const ulong StackPages = 8;
+
 		private static KProcessor[] s_all;
 		private static bool s_ready;
+		private static KProcessor s_starting;
 
 		public readonly int Index;
 		public readonly Block* Gs;
 		public KThread Running;
 		public KThread Idle;
 		public ulong Cr3;
+		public uint ApicId;
+
+		// This processor's descriptor tables (Descriptors.cs); the boot processor's are the kernel image's
+		public void* Gdt;
+		public byte* Tss;
+
+		private ulong _stack;
+		private int _started;
 
 		// How many times the running thread has taken the kernel lock; travels with the thread across switches (Scheduler.Switch)
 		public int LockDepth;
@@ -63,10 +79,103 @@ namespace Alloy.Kernel.Ke
 		{
 			s_all = new KProcessor[Maximum];
 			KProcessor boot = new KProcessor(0);
+			boot.Gdt = Descriptors.BootGdt;
+			boot.Tss = Descriptors.BootTss;
+			boot.Cr3 = Cpu.ReadCr3();
 			s_all[0] = boot;
 			Count = 1;
 			boot.Install();
 			s_ready = true;
+		}
+
+		// Starts every other processor the MADT listed, one at a time, each with its own tables and stack; a processor that doesn't report in within a second is given up on
+		public static void StartSecondaries()
+		{
+			s_all[0].ApicId = (uint)(Cpu.CpuId(1).Ebx >> 24);
+			SpanWriter line = new SpanWriter(stackalloc char[160]);
+			line.Append("Ke: processor 0 is APIC id ");
+			line.Append((int)s_all[0].ApicId);
+			line.Append(", Hyper-V VP ");
+			line.Append((int)HyperV.VpIndex);
+			Log.WriteLine(ref line);
+
+			for (int i = 0; i < Acpi.ProcessorCount && Count < Maximum; i++)
+			{
+				uint apicId = Acpi.ApicId(i);
+				if (apicId == s_all[0].ApicId)
+					continue;
+				KProcessor cpu = new KProcessor(Count);
+				cpu.ApicId = apicId;
+				Descriptors.Allocate(out byte* gdt, out byte* tss);
+				cpu.Gdt = gdt;
+				cpu.Tss = tss;
+				cpu._stack = PhysicalMemory.Allocate(StackPages);
+				ulong top = BootInfo.ToVirtual(cpu._stack + StackPages * MemoryLayout.PageSize);
+				s_all[Count] = cpu;
+				s_starting = cpu;
+
+				// The APIC id is the VP index on Hyper-V; the processor arrives at PhxProcessorStart on its stack with the kernel's tables
+				ushort status = HyperV.StartVirtualProcessor(apicId, PhxProcessorStartAddress(), top, gdt, Descriptors.GdtSize, tss, Descriptors.Idt);
+				if (status != 0)
+				{
+					line = new SpanWriter(stackalloc char[160]);
+					line.Append("Ke: HvCallStartVirtualProcessor for APIC id ");
+					line.Append((int)apicId);
+					line.Append(" failed with status 0x");
+					line.AppendHex(status);
+					line.Append("; staying on ");
+					line.Append(Count);
+					line.Append(" processor(s)");
+					Log.WriteLine(ref line);
+					s_all[Count] = null;
+					break;
+				}
+				ulong deadline = Scheduler.UptimeMs + 1000;
+				while (Volatile.Read(ref cpu._started) == 0 && Scheduler.UptimeMs < deadline)
+					Cpu.Pause();
+				if (Volatile.Read(ref cpu._started) == 0)
+				{
+					line = new SpanWriter(stackalloc char[96]);
+					line.Append("Ke: processor with APIC id ");
+					line.Append((int)apicId);
+					line.Append(" was started but never reported in");
+					Log.WriteLine(ref line);
+					s_all[Count] = null;
+					break;
+				}
+				Count++;
+			}
+			s_starting = null;
+		}
+
+		// A started processor's whole life so far: its own gs, features, tables and syscall MSRs, then an idle thread with interrupts on
+		[RuntimeExport("KiProcessorEntry")]
+		private static void ProcessorEntry()
+		{
+			KProcessor cpu = s_starting;
+			cpu.Install();
+			Program.EnableProcessorFeatures();
+			Descriptors.Load(cpu.Gdt, cpu.Tss);
+			SystemCalls.Initialize();
+			cpu.Cr3 = Cpu.ReadCr3();
+
+			KThread idle = KThread.ForCurrent("idle");
+			idle.IsIdle = true;
+			cpu.Idle = idle;
+			cpu.Running = idle;
+
+			SpanWriter line = new SpanWriter(stackalloc char[96]);
+			line.Append("Ke: processor ");
+			line.Append(cpu.Index);
+			line.Append(" up, APIC id ");
+			line.Append((int)cpu.ApicId);
+			line.Append(", Hyper-V VP ");
+			line.Append((int)HyperV.VpIndex);
+			Log.WriteLine(ref line);
+			Volatile.Write(ref cpu._started, 1);
+
+			while (true)
+				PhxHalt();
 		}
 
 		// Points this CPU's gs at the block; the user half of gs (swapped in on the way to ring 3) starts empty
@@ -79,5 +188,13 @@ namespace Alloy.Kernel.Ke
 		[RuntimeImport("*", "PhxCpuBlock")]
 		[MethodImpl(MethodImplOptions.InternalCall)]
 		private static extern Block* PhxCpuBlock();
+
+		[RuntimeImport("*", "PhxProcessorStartAddress")]
+		[MethodImpl(MethodImplOptions.InternalCall)]
+		private static extern ulong PhxProcessorStartAddress();
+
+		[RuntimeImport("*", "PhxHalt")]
+		[MethodImpl(MethodImplOptions.InternalCall)]
+		private static extern void PhxHalt();
 	}
 }
