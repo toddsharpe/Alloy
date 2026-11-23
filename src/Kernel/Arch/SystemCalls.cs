@@ -13,7 +13,7 @@ using Alloy.Text;
 
 namespace Alloy.Kernel.Arch
 {
-	// syscall/sysret setup, the per-CPU block behind gs, and the dispatcher for the table in Abi/Syscalls.cs
+	// syscall/sysret setup (the per-CPU block behind gs is KProcessor's) and the dispatcher for the table in Abi/Syscalls.cs
 	internal static class SystemCalls
 	{
 		public const uint KernelGsBaseMsr = 0xC0000102;
@@ -21,27 +21,13 @@ namespace Alloy.Kernel.Arch
 		private const uint StarMsr = 0xC0000081;
 		private const uint LstarMsr = 0xC0000082;
 		private const uint FmaskMsr = 0xC0000084;
-		private const uint GsBaseMsr = 0xC0000101;
 
 		// IF, TF, DF, AC and NT are cleared on entry; the entry stub turns interrupts back on once it is on the kernel stack
 		private const ulong EntryFlagsMask = 0x47700;
 
-		private struct CpuBlock
-		{
-			public ulong Self;
-			public ulong KernelRsp;
-			public ulong UserRsp;
-		}
-
-		private static unsafe CpuBlock* s_cpu;
-
+		// The MSRs are per CPU, so every processor runs this once
 		public static unsafe void Initialize()
 		{
-			s_cpu = (CpuBlock*)Mm.Heap.Allocate((nuint)sizeof(CpuBlock));
-			s_cpu->Self = (ulong)s_cpu;
-			Cpu.WriteMsr(GsBaseMsr, (ulong)s_cpu);
-			Cpu.WriteMsr(KernelGsBaseMsr, 0);
-
 			// sysret loads cs = base + 16 and ss = base + 8 from the User32Code selector, hence MetalOS's GDT order
 			Cpu.WriteMsr(StarMsr, ((ulong)(Descriptors.User32Code | 3) << 48) | ((ulong)Descriptors.KernelCode << 32));
 			Cpu.WriteMsr(LstarMsr, PhxSyscallEntryAddress());
@@ -51,7 +37,7 @@ namespace Alloy.Kernel.Arch
 
 		public static unsafe void SetKernelStack(ulong top)
 		{
-			s_cpu->KernelRsp = top;
+			KProcessor.Current.Gs->KernelRsp = top;
 			Descriptors.SetKernelStack(top);
 		}
 

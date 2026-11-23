@@ -1,5 +1,6 @@
-using System.Runtime;
+﻿using System.Runtime;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using Alloy.Arch.X64;
 using Alloy.Kernel.Arch;
 using Alloy.Kernel.Mm;
@@ -8,13 +9,14 @@ using Alloy.Kernel.Ps;
 
 namespace Alloy.Kernel.Ke
 {
-	// Uniprocessor round robin: a ready queue, a sorted timer list, and preemption on every timer tick
+	// Round robin over one ready queue and a sorted timer list, with preemption on every timer tick; every processor runs it under one kernel lock
 	internal static class Scheduler
 	{
 		public const ulong TickHz = 1000;
 
-		private static KThread s_current;
-		private static KThread s_idle;
+		// The kernel lock: the processor holding it, or -1; taken with interrupts off, recursively, by every Lock() in the kernel
+		private static int s_lockOwner = -1;
+
 		private static KThread s_readyHead;
 		private static KThread s_readyTail;
 		private static KThread s_sleeping;
@@ -22,7 +24,7 @@ namespace Alloy.Kernel.Ke
 		private static KEvent s_reap;
 		private static bool s_running;
 
-		public static KThread Current => s_current;
+		public static KThread Current => KProcessor.Current.Running;
 
 		public static ulong Ticks { get; private set; }
 
@@ -33,9 +35,11 @@ namespace Alloy.Kernel.Ke
 
 		public static unsafe void Initialize()
 		{
-			s_current = KThread.ForCurrent("boot");
+			KProcessor cpu = KProcessor.Current;
+			cpu.Running = KThread.ForCurrent("boot");
 			ThreadCount = 1;
-			s_idle = KThread.Create("idle", &IdleLoop, null);
+			cpu.Idle = KThread.Create("idle", &IdleLoop, null);
+			cpu.Idle.IsIdle = true;
 			s_reap = new KEvent(false);
 			Start("reaper", &ReaperLoop, null);
 			HyperV.StartTimer(HyperV.TicksPerSecond / TickHz, &TimerInterrupt);
@@ -62,7 +66,7 @@ namespace Alloy.Kernel.Ke
 		public static void Yield()
 		{
 			ulong flags = Lock();
-			MakeReady(s_current);
+			MakeReady(Current);
 			Switch();
 			Unlock(flags);
 		}
@@ -70,9 +74,10 @@ namespace Alloy.Kernel.Ke
 		public static void Sleep(ulong milliseconds)
 		{
 			ulong flags = Lock();
-			s_current.WakeTime = UptimeMs + milliseconds;
-			s_current.State = ThreadState.Waiting;
-			AddTimer(s_current);
+			KThread current = Current;
+			current.WakeTime = UptimeMs + milliseconds;
+			current.State = ThreadState.Waiting;
+			AddTimer(current);
 			Switch();
 			Unlock(flags);
 		}
@@ -80,24 +85,26 @@ namespace Alloy.Kernel.Ke
 		[System.Diagnostics.DoesNotReturn]
 		public static void Exit()
 		{
-			Cpu.DisableInterrupts();
-			s_current.State = ThreadState.Terminated;
-			s_current.Next = s_dead;
-			s_dead = s_current;
+			Lock();
+			KThread current = Current;
+			current.State = ThreadState.Terminated;
+			current.Next = s_dead;
+			s_dead = current;
 			ThreadCount--;
 			s_reap.Signal();
 			Switch();
 			Cpu.HaltForever();
 		}
 
-		// Blocks the current thread until a wait block wakes it or the timeout passes; interrupts must be off
+		// Blocks the current thread until a wait block wakes it or the timeout passes; the kernel lock must be held
 		internal static void Block(ulong timeoutMs)
 		{
-			s_current.State = ThreadState.Waiting;
+			KThread current = Current;
+			current.State = ThreadState.Waiting;
 			if (timeoutMs != ulong.MaxValue)
 			{
-				s_current.WakeTime = UptimeMs + timeoutMs;
-				AddTimer(s_current);
+				current.WakeTime = UptimeMs + timeoutMs;
+				AddTimer(current);
 			}
 			Switch();
 		}
@@ -115,14 +122,15 @@ namespace Alloy.Kernel.Ke
 			Unlock(flags);
 		}
 
-		// Loads the kernel's own page tables, before a process's are freed
+		// Loads the kernel's own page tables on this processor, before a process's are freed
 		public static void UseKernelTables()
 		{
 			ulong flags = Lock();
-			if (s_cr3 != KernelSpace.Root)
+			KProcessor cpu = KProcessor.Current;
+			if (cpu.Cr3 != KernelSpace.Root)
 			{
-				s_cr3 = KernelSpace.Root;
-				Cpu.WriteCr3(s_cr3);
+				cpu.Cr3 = KernelSpace.Root;
+				Cpu.WriteCr3(cpu.Cr3);
 			}
 			Unlock(flags);
 		}
@@ -133,15 +141,26 @@ namespace Alloy.Kernel.Ke
 			MakeReady(thread);
 		}
 
+		// Interrupts off, then the kernel lock unless this processor already holds it; before the boot processor exists, interrupts off is all there is
 		internal static ulong Lock()
 		{
 			ulong flags = Cpu.ReadFlags();
 			Cpu.DisableInterrupts();
+			if (!KProcessor.Ready)
+				return flags;
+			KProcessor cpu = KProcessor.Current;
+			if (cpu.LockDepth++ == 0)
+			{
+				while (Interlocked.CompareExchange(ref s_lockOwner, cpu.Index, -1) != -1)
+					Cpu.Pause();
+			}
 			return flags;
 		}
 
 		internal static void Unlock(ulong flags)
 		{
+			if (KProcessor.Ready && --KProcessor.Current.LockDepth == 0)
+				Volatile.Write(ref s_lockOwner, -1);
 			if ((flags & 0x200) != 0)
 				Cpu.EnableInterrupts();
 		}
@@ -150,9 +169,11 @@ namespace Alloy.Kernel.Ke
 		{
 			// Acknowledge first: switching away below would otherwise leave the timer in service until this thread runs again
 			HyperV.EndOfInterrupt();
-			Ticks++;
 			if (!s_running)
 				return;
+			ulong flags = Lock();
+			if (KProcessor.Current.Index == 0)
+				Ticks++;
 
 			ulong now = UptimeMs;
 			while (s_sleeping != null && s_sleeping.WakeTime <= now)
@@ -167,23 +188,29 @@ namespace Alloy.Kernel.Ke
 
 			if (s_readyHead != null)
 			{
-				MakeReady(s_current);
+				MakeReady(Current);
 				Switch();
 			}
+			Unlock(flags);
 		}
 
 		// At the end of a device interrupt whose handler woke a thread: it runs now, as it would after a tick, rather than up to a tick later
 		internal static void Preempt()
 		{
-			if (!s_running || s_readyHead == null)
+			if (!s_running)
 				return;
-			MakeReady(s_current);
-			Switch();
+			ulong flags = Lock();
+			if (s_readyHead != null)
+			{
+				MakeReady(Current);
+				Switch();
+			}
+			Unlock(flags);
 		}
 
 		private static void MakeReady(KThread thread)
 		{
-			if (thread == s_idle)
+			if (thread.IsIdle)
 				return;
 			thread.State = ThreadState.Ready;
 			thread.Next = null;
@@ -194,9 +221,12 @@ namespace Alloy.Kernel.Ke
 			s_readyTail = thread;
 		}
 
-		// Interrupts must be off; resumes whichever thread is next, possibly the current one
+		// The kernel lock must be held; resumes whichever thread is next on this processor, possibly the current one
+		// The lock depth goes with the thread: the one switched in continues at its own depth, and a depth of 0 releases the lock (FinishSwitch)
 		private static unsafe void Switch()
 		{
+			KProcessor cpu = KProcessor.Current;
+			KThread previous = cpu.Running;
 			KThread next = s_readyHead;
 			if (next != null)
 			{
@@ -207,36 +237,46 @@ namespace Alloy.Kernel.Ke
 			}
 			else
 			{
-				next = s_current.State == ThreadState.Running ? s_current : s_idle;
+				next = previous.State == ThreadState.Running ? previous : cpu.Idle;
 			}
 
-			KThread previous = s_current;
 			next.State = ThreadState.Running;
 			if (next == previous)
 				return;
-			s_current = next;
-			Enter(next);
+			cpu.Running = next;
+			previous.LockDepth = cpu.LockDepth;
+			cpu.LockDepth = next.LockDepth;
+			Enter(cpu, next);
 			fixed (ulong* save = &previous.SavedRsp)
 				PhxSwitchContext(save, next.SavedRsp);
+			FinishSwitch();
 		}
 
+		// The first thing a thread does on being switched in, here or in PhxThreadStart: lets the lock go if it holds no depth of it
+		private static void FinishSwitch()
+		{
+			if (KProcessor.Current.LockDepth == 0)
+				Volatile.Write(ref s_lockOwner, -1);
+		}
+
+		[RuntimeExport("KiThreadStarted")]
+		private static void ThreadStarted() => FinishSwitch();
+
 		// Per-thread CPU state: the kernel stack for entries from ring 3, and for user threads their address space and GS base
-		private static void Enter(KThread next)
+		private static void Enter(KProcessor cpu, KThread next)
 		{
 			if (next.StackPhysical != 0)
 				SystemCalls.SetKernelStack(next.StackTop);
 			if (next.Owner is KUserThread user)
 			{
-				if (s_cr3 != user.Process.Root)
+				if (cpu.Cr3 != user.Process.Root)
 				{
-					s_cr3 = user.Process.Root;
-					Cpu.WriteCr3(s_cr3);
+					cpu.Cr3 = user.Process.Root;
+					Cpu.WriteCr3(cpu.Cr3);
 				}
 				Cpu.WriteMsr(SystemCalls.KernelGsBaseMsr, user.Teb);
 			}
 		}
-
-		private static ulong s_cr3;
 
 		private static void AddTimer(KThread thread)
 		{

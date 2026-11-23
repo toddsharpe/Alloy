@@ -1,7 +1,8 @@
 ﻿param(
 	[string]$VmName = 'Alloy',
 	[long]$MemoryBytes = 4GB,
-	[string]$SwitchName = 'External'
+	[string]$SwitchName = 'External',
+	[int]$Processors = 4
 )
 
 # Creates the Gen2 dev VM booting build\Alloy.vhdx, with COM1/COM2 on named pipes (Hyper-V Administrators is enough)
@@ -15,7 +16,7 @@ if (-not (Test-Path $vhd)) { throw 'new_vm: build\Alloy.vhdx is missing; run scr
 
 $vm = New-VM -Name $VmName -Generation 2 -MemoryStartupBytes $MemoryBytes -NoVHD
 Set-VMMemory -VM $vm -DynamicMemoryEnabled $false
-Set-VMProcessor -VM $vm -Count 1
+Set-VMProcessor -VM $vm -Count $Processors
 Set-VMFirmware -VM $vm -EnableSecureBoot Off
 Get-VMNetworkAdapter -VM $vm | Remove-VMNetworkAdapter
 

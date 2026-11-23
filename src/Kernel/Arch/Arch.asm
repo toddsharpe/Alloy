@@ -2,6 +2,7 @@
 
 EXTERN KiInterruptDispatch:PROC
 EXTERN KiSystemCall:PROC
+EXTERN KiThreadStarted:PROC
 
 ISTACK_SIZE EQU 2000h
 
@@ -251,11 +252,12 @@ PhxSwitchContext PROC
 	ret
 PhxSwitchContext ENDP
 
-; A new thread's first return target (KThread.cs): enables interrupts the switch left off, then calls r13(r12), which never returns
+; A new thread's first return target (KThread.cs): lets the scheduler finish the switch, enables interrupts, then calls r13(r12), which never returns
 PhxThreadStart PROC
+	sub rsp, 40
+	call KiThreadStarted
 	sti
 	mov rcx, r12
-	sub rsp, 40
 	call r13
 	ud2
 PhxThreadStart ENDP
@@ -296,6 +298,12 @@ PhxSyscallEntryAddress PROC
 	lea rax, PhxSyscallEntry
 	ret
 PhxSyscallEntryAddress ENDP
+
+; The block gs points at while in the kernel (KProcessor.cs): [0] its own address, [8] kernel stack top, [16] syscall scratch, [24] the KProcessor
+PhxCpuBlock PROC
+	mov rax, gs:[0]
+	ret
+PhxCpuBlock ENDP
 
 ; void PhxResumeUser(InterruptFrame* frame): enters ring 3 from a frame built at the top of the thread's kernel stack
 PhxResumeUser PROC
