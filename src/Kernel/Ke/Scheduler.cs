@@ -321,6 +321,7 @@ namespace Alloy.Kernel.Ke
 				return;
 			ulong flags = Lock();
 			KProcessor.Current.Ticks++;
+			KProcessor.Current.Running.RunTicks++;
 			if (KProcessor.Current.Index == 0)
 				Ticks++;
 

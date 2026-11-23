@@ -63,6 +63,18 @@ namespace Alloy.Kernel.Arch
 				case Syscall.GetProcessorCount:
 					return KProcessor.Count;
 
+				case Syscall.GetProcessorTimes:
+				{
+					Span<ProcessorTimes> times = stackalloc ProcessorTimes[KProcessor.Maximum];
+					int listed = (int)Math.Min(frame->A1, (ulong)KProcessor.Count);
+					for (int i = 0; i < listed; i++)
+					{
+						KProcessor processor = KProcessor.At(i);
+						times[i] = new ProcessorTimes { Index = (uint)i, Ticks = (ulong)processor.Ticks, IdleTicks = processor.Idle == null ? 0 : processor.Idle.RunTicks };
+					}
+					return UserMemory.CopyTo(frame->A0, MemoryMarshal.AsBytes(times.Slice(0, listed))) ? listed : Error(SyscallError.InvalidPointer);
+				}
+
 				case Syscall.GetTickCount:
 					return (long)Scheduler.UptimeMs;
 

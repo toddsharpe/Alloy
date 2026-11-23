@@ -53,6 +53,14 @@ namespace Alloy.Apps.Terminal
 
 		private static void Write(ReadOnlySpan<char> text, ConsoleAttribute attribute)
 		{
+			// A form feed from a program clears the screen, which is how top redraws in place
+			int formFeed = text.LastIndexOf('\f');
+			if (formFeed >= 0)
+			{
+				s_console.Text.Clear();
+				s_console.Scroll = 0;
+				text = text.Slice(formFeed + 1);
+			}
 			s_console.Text.SetAttribute(attribute);
 			s_console.Text.Write(text);
 			s_console.Text.SetAttribute(ConsoleAttribute.Normal);
@@ -192,7 +200,7 @@ namespace Alloy.Apps.Terminal
 		private static void ShowHelp()
 		{
 			Write("Run: ", ConsoleAttribute.Dim);
-			Write("hello ps time calc fire doom dhcp ping nettest ipctest crash\n", ConsoleAttribute.Normal);
+			Write("hello ps top time calc fire doom dhcp ping nettest ipctest crash\n", ConsoleAttribute.Normal);
 			Write("Built in: ", ConsoleAttribute.Dim);
 			Write("help clear cd pwd ls cat write append mkdir rm mv\n", ConsoleAttribute.Normal);
 			Write("Keys: ", ConsoleAttribute.Dim);

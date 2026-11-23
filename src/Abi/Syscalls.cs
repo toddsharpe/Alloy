@@ -12,6 +12,7 @@ namespace Alloy.Abi
 		GetMemoryStatus = 0x104,
 		PublishValue = 0x105,
 		GetProcessorCount = 0x106,
+		GetProcessorTimes = 0x107,
 
 		ExitProcess = 0x200,
 		CreateProcess = 0x201,
@@ -123,6 +124,16 @@ namespace Alloy.Abi
 		public NameBytes Name;
 		public uint Domain;
 		public uint Reserved;
+		public ulong CpuTicks;
+	}
+
+	// One row of GetProcessorTimes: a processor's timer ticks since boot and how many of them found it idle (1 ms each)
+	public struct ProcessorTimes
+	{
+		public uint Index;
+		public uint Reserved;
+		public ulong Ticks;
+		public ulong IdleTicks;
 	}
 
 	// The process name as ASCII, NUL padded

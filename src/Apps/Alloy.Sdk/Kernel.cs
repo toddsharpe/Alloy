@@ -65,6 +65,13 @@ namespace Alloy.Sdk
 				return (int)SystemCall.Invoke(Syscall.GetProcesses, (ulong)pointer, (ulong)entries.Length);
 		}
 
+		// Each processor's ticks since boot and how many found it idle (1 ms each), up to the span's length; returns how many
+		public static unsafe int ReadProcessorTimes(Span<ProcessorTimes> entries)
+		{
+			fixed (ProcessorTimes* pointer = entries)
+				return (int)SystemCall.Invoke(Syscall.GetProcessorTimes, (ulong)pointer, (ulong)entries.Length);
+		}
+
 		// Hands one Ethernet frame to the NIC; false when it couldn't take it right now
 		public static unsafe bool NetSend(ReadOnlySpan<byte> frame)
 		{
