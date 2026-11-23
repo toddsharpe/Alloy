@@ -76,14 +76,24 @@ namespace Alloy.Kernel.Platform
 		}
 
 		// Tells the host the whole screen changed; once synthvid is connected the host only redraws what it is told
-		public void Flush()
+		// Tells the host which part of VRAM changed, as x1 y1 x2 y2; the whole screen when the rectangle is empty
+		public void Flush(int x1 = 0, int y1 = 0, int x2 = 0, int y2 = 0)
 		{
+			if (x2 <= x1 || y2 <= y1)
+			{
+				x1 = 0;
+				y1 = 0;
+				x2 = (int)Width;
+				y2 = (int)Height;
+			}
 			Span<byte> message = stackalloc byte[34];
 			message.Clear();
 			Header(message, Dirt, 18);
 			message[17] = 1;
-			BinaryPrimitives.WriteInt32LittleEndian(message.Slice(26), (int)Width);
-			BinaryPrimitives.WriteInt32LittleEndian(message.Slice(30), (int)Height);
+			BinaryPrimitives.WriteInt32LittleEndian(message.Slice(18), Math.Max(x1, 0));
+			BinaryPrimitives.WriteInt32LittleEndian(message.Slice(22), Math.Max(y1, 0));
+			BinaryPrimitives.WriteInt32LittleEndian(message.Slice(26), Math.Min(x2, (int)Width));
+			BinaryPrimitives.WriteInt32LittleEndian(message.Slice(30), Math.Min(y2, (int)Height));
 			Send(message, 0, PacketInband, 0);
 		}
 

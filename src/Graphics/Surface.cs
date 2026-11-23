@@ -190,6 +190,36 @@ namespace Alloy.Graphics
 			}
 		}
 
+		// Copies a rectangle of another surface in, its (sourceX, sourceY) landing at (x, y), clipped to both surfaces
+		public readonly unsafe void Blit(int x, int y, in Surface source, int sourceX, int sourceY, int width, int height)
+		{
+			if (sourceX < 0)
+			{
+				x -= sourceX;
+				width += sourceX;
+				sourceX = 0;
+			}
+			if (sourceY < 0)
+			{
+				y -= sourceY;
+				height += sourceY;
+				sourceY = 0;
+			}
+			width = Math.Min(width, source.Width - sourceX);
+			height = Math.Min(height, source.Height - sourceY);
+			int x0 = Math.Max(x, 0);
+			int y0 = Math.Max(y, 0);
+			int x1 = Math.Min(x + width, Width);
+			int y1 = Math.Min(y + height, Height);
+			if (x1 <= x0 || y1 <= y0)
+				return;
+			for (int row = y0; row < y1; row++)
+			{
+				uint* from = source.Pixels + (sourceY + row - y) * source.Stride + (sourceX + x0 - x);
+				new ReadOnlySpan<uint>(from, x1 - x0).CopyTo(new Span<uint>(Pixels + row * Stride + x0, x1 - x0));
+			}
+		}
+
 		// Like Blit, with every pixel darkened to keep/256
 		public readonly unsafe void BlitDimmed(int x, int y, in Surface source, uint keep)
 		{

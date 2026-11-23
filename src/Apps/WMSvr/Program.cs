@@ -22,6 +22,17 @@ namespace Alloy.Apps.WMSvr
 		}
 
 		public readonly bool Contains(int x, int y) => x >= X && x < X + Width && y >= Y && y < Y + Height;
+
+		public readonly bool IsEmpty => Width <= 0 || Height <= 0;
+
+		public readonly bool Intersects(Rect other) => X < other.X + other.Width && other.X < X + Width && Y < other.Y + other.Height && other.Y < Y + Height;
+
+		public static Rect Union(Rect a, Rect b)
+		{
+			int x = Math.Min(a.X, b.X);
+			int y = Math.Min(a.Y, b.Y);
+			return new Rect(x, y, Math.Max(a.X + a.Width, b.X + b.Width) - x, Math.Max(a.Y + a.Height, b.Y + b.Height) - y);
+		}
 	}
 
 	internal sealed class Connection
@@ -86,6 +97,10 @@ namespace Alloy.Apps.WMSvr
 		private static ulong s_nextWindow = 1;
 
 		private static WmWindow s_focus;
+
+		// What the next composite redraws: the rectangles presented since the last one, or everything after a structural change
+		private static Rect s_damage;
+		private static bool s_damageAll = true;
 		private static WmWindow s_drag;
 		private static WmWindow s_pressedWindow;
 		private static Button s_pressedButton;
@@ -128,14 +143,29 @@ namespace Alloy.Apps.WMSvr
 				Event.WaitAny(waits, FrameMs);
 				long transferred;
 				while ((transferred = Port.Receive(port, out IpcMessage message, 0)) >= 0)
-					dirty |= Handle(in message, transferred);
-				dirty |= ProcessInput();
+				{
+					// A present damages only its window; anything else that changes the picture damages all of it
+					bool changed = Handle(in message, transferred);
+					if (changed && message.Type != WmProtocol.Present)
+						s_damageAll = true;
+					dirty |= changed;
+				}
+				if (ProcessInput())
+				{
+					s_damageAll = true;
+					dirty = true;
+				}
 
 				ulong now = Kernel.TickCount;
 				if (now - lastReap >= ReapMs)
 				{
-					dirty |= ReapDeadConnections();
-					dirty |= PollNetwork();
+					bool reaped = ReapDeadConnections();
+					bool network = PollNetwork();
+					if (reaped || network)
+					{
+						s_damageAll = true;
+						dirty = true;
+					}
 					lastReap = now;
 				}
 				SystemTime time = Kernel.Time;
@@ -143,6 +173,7 @@ namespace Alloy.Apps.WMSvr
 				if (minute != lastMinute)
 				{
 					lastMinute = minute;
+					s_damageAll = true;
 					dirty = true;
 				}
 				if (dirty && now - lastFrame >= FrameMs / 2)
@@ -285,6 +316,31 @@ namespace Alloy.Apps.WMSvr
 		}
 
 		// Keeps enough of a framed window's title bar on screen (and above the taskbar) to grab it again
+		// A window opening exactly where a visible one already sits steps down and right by a title bar, so two terminals look like two windows
+		private static void Cascade(WmWindow window)
+		{
+			if (!IsFramed(window))
+				return;
+			for (int attempt = 0; attempt < 8; attempt++)
+			{
+				bool taken = false;
+				for (int i = 0; i < s_zcount && !taken; i++)
+				{
+					WmWindow other = s_zorder[i];
+					taken = !other.Minimized && IsFramed(other) && other.Client.X == window.Client.X && other.Client.Y == window.Client.Y;
+				}
+				if (!taken)
+					return;
+				window.Client.X += Theme.FrameTop;
+				window.Client.Y += Theme.FrameTop;
+				if (window.Client.Y + window.Client.Height > TaskbarTop)
+				{
+					window.Client.X = Theme.FrameEdge + attempt * Theme.FrameTop;
+					window.Client.Y = Theme.FrameTop;
+				}
+			}
+		}
+
 		private static void KeepReachable(WmWindow window)
 		{
 			if (!IsFramed(window))
@@ -354,7 +410,14 @@ namespace Alloy.Apps.WMSvr
 				}
 
 				case WmProtocol.Present:
+				{
+					WmWindow window = Find(Owner(in message), message.Data[0]);
+					if (window == null || window.Minimized)
+						return false;
+					Rect outer = Outer(window);
+					s_damage = s_damage.IsEmpty ? outer : Rect.Union(s_damage, outer);
 					return true;
+				}
 
 				case WmProtocol.SetClipboard:
 					SetClipboard(transferred, (int)Math.Min(message.Data[1], (ulong)WmProtocol.MaxClipboardBytes));
@@ -456,8 +519,9 @@ namespace Alloy.Apps.WMSvr
 				Title = Title(in header),
 				Icon = Icon(in header),
 			};
-			window.Restore = window.Client;
+			Cascade(window);
 			KeepReachable(window);
+			window.Restore = window.Client;
 			s_slots[slot] = window;
 			for (int i = s_zcount; i > 0; i--)
 				s_zorder[i] = s_zorder[i - 1];
