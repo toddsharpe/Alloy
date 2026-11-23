@@ -60,6 +60,9 @@ namespace Alloy.Kernel.Arch
 		{
 			switch ((Syscall)frame->Number)
 			{
+				case Syscall.GetProcessorCount:
+					return KProcessor.Count;
+
 				case Syscall.GetTickCount:
 					return (long)Scheduler.UptimeMs;
 

@@ -638,24 +638,24 @@ SLIST_ENTRY* InterlockedFlushSList(SLIST_HEADER* head)
 	return old;
 }
 
-// One CPU, one group, one NUMA node; the kernel schedules everything on it
+// One group, one NUMA node; the kernel notes the processor a thread runs on in its TEB at every switch (Scheduler.Enter)
 DWORD GetCurrentProcessorNumber(void)
 {
-	return 0;
+	return PhxCurrentTeb()->CurrentProcessor;
 }
 
 void GetCurrentProcessorNumberEx(PROCESSOR_NUMBER* number)
 {
 	number->Group = 0;
-	number->Number = 0;
+	number->Number = (BYTE)PhxCurrentTeb()->CurrentProcessor;
 	number->Reserved = 0;
 }
 
 BOOL GetProcessAffinityMask(HANDLE process, ULONG_PTR* processMask, ULONG_PTR* systemMask)
 {
 	(void)process;
-	*processMask = 1;
-	*systemMask = 1;
+	*processMask = PhxProcessorMask();
+	*systemMask = PhxProcessorMask();
 	return TRUE;
 }
 
@@ -752,15 +752,15 @@ BOOL GetLogicalProcessorInformation(SYSTEM_LOGICAL_PROCESSOR_INFORMATION* buffer
 		return FALSE;
 	}
 	memset(buffer, 0, needed);
-	buffer[0].ProcessorMask = 1;
+	buffer[0].ProcessorMask = PhxProcessorMask();
 	buffer[0].Relationship = RelationProcessorCore;
-	buffer[1].ProcessorMask = 1;
+	buffer[1].ProcessorMask = PhxProcessorMask();
 	buffer[1].Relationship = RelationNumaNode;
-	buffer[2].ProcessorMask = 1;
+	buffer[2].ProcessorMask = PhxProcessorMask();
 	buffer[2].Relationship = RelationProcessorPackage;
 	for (int i = 0; i < cacheCount; i++)
 	{
-		buffer[3 + i].ProcessorMask = 1;
+		buffer[3 + i].ProcessorMask = PhxProcessorMask();
 		buffer[3 + i].Relationship = RelationCache;
 		PhxFillCache(&buffer[3 + i].Cache, &caches[i]);
 	}
@@ -805,7 +805,7 @@ BOOL GetLogicalProcessorInformationEx(DWORD relationship, SYSTEM_LOGICAL_PROCESS
 		entry->Relationship = processorKinds[i];
 		entry->Size = 8 + sizeof(PROCESSOR_RELATIONSHIP);
 		entry->Processor.GroupCount = 1;
-		entry->Processor.GroupMask[0].Mask = 1;
+		entry->Processor.GroupMask[0].Mask = PhxProcessorMask();
 		at += entry->Size;
 	}
 	if (all || relationship == RelationNumaNode)
@@ -814,7 +814,7 @@ BOOL GetLogicalProcessorInformationEx(DWORD relationship, SYSTEM_LOGICAL_PROCESS
 		entry->Relationship = RelationNumaNode;
 		entry->Size = 8 + sizeof(NUMA_NODE_RELATIONSHIP);
 		entry->NumaNode.GroupCount = 1;
-		entry->NumaNode.GroupMask.Mask = 1;
+		entry->NumaNode.GroupMask.Mask = PhxProcessorMask();
 		at += entry->Size;
 	}
 	if (all || relationship == RelationCache)
@@ -830,7 +830,7 @@ BOOL GetLogicalProcessorInformationEx(DWORD relationship, SYSTEM_LOGICAL_PROCESS
 			entry->Cache.CacheSize = caches[i].Size;
 			entry->Cache.Type = caches[i].Type;
 			entry->Cache.GroupCount = 1;
-			entry->Cache.GroupMask.Mask = 1;
+			entry->Cache.GroupMask.Mask = PhxProcessorMask();
 			at += entry->Size;
 		}
 	}
@@ -841,9 +841,9 @@ BOOL GetLogicalProcessorInformationEx(DWORD relationship, SYSTEM_LOGICAL_PROCESS
 		entry->Size = 8 + sizeof(GROUP_RELATIONSHIP);
 		entry->Group.MaximumGroupCount = 1;
 		entry->Group.ActiveGroupCount = 1;
-		entry->Group.GroupInfo[0].MaximumProcessorCount = 1;
-		entry->Group.GroupInfo[0].ActiveProcessorCount = 1;
-		entry->Group.GroupInfo[0].ActiveProcessorMask = 1;
+		entry->Group.GroupInfo[0].MaximumProcessorCount = (BYTE)g_phx.Processors;
+		entry->Group.GroupInfo[0].ActiveProcessorCount = (BYTE)g_phx.Processors;
+		entry->Group.GroupInfo[0].ActiveProcessorMask = PhxProcessorMask();
 		at += entry->Size;
 	}
 	*length = needed;

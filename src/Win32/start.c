@@ -127,6 +127,8 @@ void PhxWin32Start(ULONG64 argument)
 	PhxLocateImage();
 	PhxReadProcessBlock(teb);
 	g_phx.Argument = argument;
+	LONG64 processors = PhxSyscall0(PhxSysGetProcessorCount);
+	g_phx.Processors = processors > 0 ? (DWORD)processors : 1;
 	PhxBuildLoaderData();
 	PhxInitializeHeap();
 	PhxInitializeTime();

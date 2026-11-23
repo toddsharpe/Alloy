@@ -536,6 +536,7 @@ enum PhxSyscallNumber
 	PhxSysGetSystemTime = 0x102,
 	PhxSysQueryTime = 0x103,
 	PhxSysGetMemoryStatus = 0x104,
+	PhxSysGetProcessorCount = 0x106,
 	PhxSysExitProcess = 0x200,
 	PhxSysGetProcessId = 0x202,
 	PhxSysGetProcesses = 0x204,
@@ -597,7 +598,9 @@ typedef struct PhxTeb
 	PVOID* ThreadLocalStoragePointer;
 	BYTE* ProcessBlock;
 	DWORD LastError;
-	BYTE Reserved4[0x100 - 0x6C];
+	DWORD Reserved4;
+	DWORD CurrentProcessor;
+	BYTE Reserved4b[0x100 - 0x74];
 	PVOID TlsArray[4];
 	PVOID TlsAllocation;
 	LPTHREAD_START_ROUTINE StartRoutine;
@@ -614,6 +617,7 @@ typedef struct PhxTeb
 #define PhxOffsetOf(type, field) ((size_t)&(((type*)0)->field))
 typedef char PhxTebCheck1[PhxOffsetOf(PhxTeb, ThreadLocalStoragePointer) == 0x58 ? 1 : -1];
 typedef char PhxTebCheck2[PhxOffsetOf(PhxTeb, FlsValues) == 0x200 ? 1 : -1];
+typedef char PhxTebCheck3[PhxOffsetOf(PhxTeb, CurrentProcessor) == 0x70 ? 1 : -1];
 typedef char PhxTebCheck3[PhxOffsetOf(PhxTeb, TlsSlots) == 0x1480 ? 1 : -1];
 typedef char PhxContextCheck[sizeof(CONTEXT) == 0x4D0 ? 1 : -1];
 typedef char PhxRecordCheck[sizeof(EXCEPTION_RECORD) == 0x98 ? 1 : -1];
@@ -657,8 +661,12 @@ typedef struct
 	HANDLE StdHandles[3];
 	ULONG64 FileTimeBase;
 	ULONG64 Argument;
+	DWORD Processors;
 	char ImageName[0xC0 + 1];
 } PhxProcess;
+
+// Every processor, as the affinity masks report them
+#define PhxProcessorMask() (g_phx.Processors >= 64 ? ~(ULONG_PTR)0 : (((ULONG_PTR)1 << g_phx.Processors) - 1))
 
 extern PhxProcess g_phx;
 
