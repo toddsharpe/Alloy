@@ -11,7 +11,7 @@ Alloy boots as a Hyper-V Generation 2 guest and talks to the hypervisor's synthe
 | Device | What Alloy does with it |
 |---|---|
 | UEFI | The loader (`BOOTX64.EFI`) self-tests the CoreLib, reads the GOP framebuffer, maps `kernel.exe` and hands it a `BootInfo` |
-| x64 CPU | The kernel installs its own descriptor tables, page tables and heap, turns on WP/NX/SMEP/SMAP and XSAVE with AVX, and runs ring-3 processes in their own address spaces with syscalls; a fault produces a symbolized bugcheck |
+| x64 CPU | The kernel installs its own descriptor tables, page tables and heap, turns on WP/NX/SMEP/SMAP and XSAVE with AVX, and runs ring-3 processes in their own address spaces with syscalls; every processor the VM has schedules, started through Hyper-V's start-VP hypercall, with IPIs for rescheduling, TLB shootdown and the runtime's write-buffer flush; a fault produces a symbolized bugcheck naming the processor |
 | Synthetic timer | Preemptive kernel threads and the scheduler's clock |
 | Synthetic video (synthvid) | The framebuffer at the largest mode the host offers, 1920x1080, that the user-mode window manager composites into |
 | Synthetic keyboard and mouse | Key and pointer events, including the wheel, routed through the kernel's input ring to the window manager and on to the focused app |

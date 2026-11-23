@@ -13,13 +13,14 @@ namespace Alloy.Kernel.Ke
 	// One CPU: the block behind gs that the entry stubs read, and what the scheduler keeps per processor
 	internal sealed unsafe class KProcessor
 	{
-		// The layout Arch.asm reads: gs:[0] self, gs:[8] the kernel stack for entries from ring 3, gs:[16] syscall scratch, gs:[24] this object
+		// The layout Arch.asm reads: gs:[0] self, gs:[8] the kernel stack for entries from ring 3, gs:[16] syscall scratch, gs:[24] this object, gs:[32] the running thread
 		public struct Block
 		{
 			public ulong Self;
 			public ulong KernelRsp;
 			public ulong UserRsp;
 			public ulong Processor;
+			public ulong Thread;
 		}
 
 		private const uint GsBaseMsr = 0xC0000101;
@@ -55,6 +56,14 @@ namespace Alloy.Kernel.Ke
 		// The thread this processor is switching away from, until the one switched in has finished taking over (Scheduler.FinishSwitch)
 		public KThread Previous;
 
+		// This processor's ready queue, under the kernel lock; an idle processor steals from another's
+		public KThread ReadyHead;
+		public KThread ReadyTail;
+		public int ReadyCount;
+
+		// 1 while the idle thread polls for work instead of halting, so a wake-up for it needs no IPI (Scheduler.IdleLoop)
+		public int IdleSpinning;
+
 		// Interrupts taken, for the bugcheck's picture of what each processor has been doing
 		public int Ticks;
 		public int Reschedules;
@@ -74,14 +83,32 @@ namespace Alloy.Kernel.Ke
 
 		public static int Count { get; private set; }
 
-		// The processor this code runs on, through gs
+		// The processor this code runs on, through gs in one instruction; meaningful only with interrupts off, since the thread may move afterwards
 		public static KProcessor Current
 		{
 			get
 			{
-				ulong processor = PhxCpuBlock()->Processor;
+				ulong processor = PhxCurrentProcessor();
 				return Unsafe.As<ulong, KProcessor>(ref processor);
 			}
+		}
+
+		// The thread this code runs on, in one instruction, so it is right wherever the thread is scheduled next
+		public static KThread CurrentThread
+		{
+			get
+			{
+				ulong thread = PhxCurrentThread();
+				return Unsafe.As<ulong, KThread>(ref thread);
+			}
+		}
+
+		// The running thread, kept in the gs block too for CurrentThread
+		public void SetRunning(KThread thread)
+		{
+			Running = thread;
+			KThread reference = thread;
+			Gs->Thread = (ulong)Unsafe.As<KThread, nint>(ref reference);
 		}
 
 		public static KProcessor At(int index) => s_all[index];
@@ -226,7 +253,7 @@ namespace Alloy.Kernel.Ke
 			idle.OnProcessor = 1;
 			idle.Processor = cpu.Index;
 			cpu.Idle = idle;
-			cpu.Running = idle;
+			cpu.SetRunning(idle);
 
 			SpanWriter line = new SpanWriter(stackalloc char[96]);
 			line.Append("Ke: processor ");
@@ -254,6 +281,14 @@ namespace Alloy.Kernel.Ke
 		[RuntimeImport("*", "PhxCpuBlock")]
 		[MethodImpl(MethodImplOptions.InternalCall)]
 		private static extern Block* PhxCpuBlock();
+
+		[RuntimeImport("*", "PhxCurrentProcessor")]
+		[MethodImpl(MethodImplOptions.InternalCall)]
+		private static extern ulong PhxCurrentProcessor();
+
+		[RuntimeImport("*", "PhxCurrentThread")]
+		[MethodImpl(MethodImplOptions.InternalCall)]
+		private static extern ulong PhxCurrentThread();
 
 		[RuntimeImport("*", "PhxProcessorStartAddress")]
 		[MethodImpl(MethodImplOptions.InternalCall)]

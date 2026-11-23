@@ -851,10 +851,12 @@ BOOL GetLogicalProcessorInformationEx(DWORD relationship, SYSTEM_LOGICAL_PROCESS
 }
 
 // One CPU: there is no other core whose write buffers could be stale
+// Every processor drains its store buffer before this returns, which the runtime's suspension handshake (a store on one side, a load on the other) relies on
 void FlushProcessWriteBuffers(void)
 {
 	long barrier = 0;
 	_InterlockedExchange(&barrier, 1);
+	PhxSyscall0(PhxSysFlushWriteBuffers);
 }
 
 BOOL FlushInstructionCache(HANDLE process, const void* address, SIZE_T size)

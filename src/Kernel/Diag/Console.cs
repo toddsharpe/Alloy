@@ -39,13 +39,15 @@ namespace Alloy.Kernel.Diag
 		private static bool s_released;
 
 		// The window server takes the screen once; from then on the console only logs to COM1
+		private static Ke.SpinLock s_lock;
+
 		public static bool Release()
 		{
-			ulong flags = Ke.Scheduler.Lock();
+			ulong flags = s_lock.Acquire();
 			bool first = !s_released;
 			s_released = true;
 			s_ready = false;
-			Ke.Scheduler.Unlock(flags);
+			s_lock.Release(flags);
 			return first;
 		}
 
@@ -56,13 +58,13 @@ namespace Alloy.Kernel.Diag
 		{
 			if (!s_ready)
 				return;
-			ulong flags = Ke.Scheduler.Lock();
+			ulong flags = s_lock.Acquire();
 			int width = 40 * Surface.CharWidth;
 			int x = s_screen.Width - width - 6;
 			int y = 9;
 			s_screen.FillRectangle(x, 3, width, 17, Background);
 			s_screen.DrawText(ref x, ref y, x, text, Foreground);
-			Ke.Scheduler.Unlock(flags);
+			s_lock.Release(flags);
 		}
 
 		public static void WriteLine(ReadOnlySpan<char> text, bool alert = false)

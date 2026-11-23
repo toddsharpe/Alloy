@@ -300,11 +300,22 @@ PhxSyscallEntryAddress PROC
 	ret
 PhxSyscallEntryAddress ENDP
 
-; The block gs points at while in the kernel (KProcessor.cs): [0] its own address, [8] kernel stack top, [16] syscall scratch, [24] the KProcessor
+; The block gs points at while in the kernel (KProcessor.cs): [0] its own address, [8] kernel stack top, [16] syscall scratch, [24] the KProcessor, [32] the running thread
+; Each is one instruction, so a thread preempted and resumed on another processor never mixes one processor's block with another's contents
 PhxCpuBlock PROC
 	mov rax, gs:[0]
 	ret
 PhxCpuBlock ENDP
+
+PhxCurrentProcessor PROC
+	mov rax, gs:[24]
+	ret
+PhxCurrentProcessor ENDP
+
+PhxCurrentThread PROC
+	mov rax, gs:[32]
+	ret
+PhxCurrentThread ENDP
 
 ; A started processor's first instructions (KProcessor.StartSecondaries): on the stack the boot processor gave it, into managed code that never returns
 PhxProcessorStart PROC

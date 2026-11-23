@@ -25,6 +25,7 @@ namespace Alloy.Kernel.Mm
 
 		private static unsafe PageHeader** s_partial;
 		private static ulong s_largePages;
+		private static Ke.SpinLock s_lock;
 
 		public static ulong LargePages => s_largePages;
 
@@ -37,11 +38,9 @@ namespace Alloy.Kernel.Mm
 		// Zeroed, 16-byte aligned memory, or null when physical memory runs out; preemptible threads share it, so slab updates run with interrupts off
 		public static unsafe void* Allocate(nuint size)
 		{
-			if (size > MaximumSmall)
-				return AllocateLarge(size);
-			ulong state = Ke.Scheduler.Lock();
-			void* block = AllocateSmall(size);
-			Ke.Scheduler.Unlock(state);
+			ulong state = s_lock.Acquire();
+			void* block = size > MaximumSmall ? AllocateLarge(size) : AllocateSmall(size);
+			s_lock.Release(state);
 			return block;
 		}
 
@@ -72,9 +71,9 @@ namespace Alloy.Kernel.Mm
 		{
 			if (block == null)
 				return;
-			ulong state = Ke.Scheduler.Lock();
+			ulong state = s_lock.Acquire();
 			FreeLocked(block);
-			Ke.Scheduler.Unlock(state);
+			s_lock.Release(state);
 		}
 
 		private static unsafe void FreeLocked(void* block)

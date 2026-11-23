@@ -49,6 +49,7 @@ namespace Alloy.Kernel.Arch
 			if (thread == null)
 				Environment.FailFast("FAILFAST: syscall from a thread with no process");
 			KProcess process = thread.Process;
+			thread.Entries++;
 
 			long result = Handle(frame, thread, process);
 			if (frame->Vector == InterruptFrame.SyscallVector)
@@ -80,6 +81,14 @@ namespace Alloy.Kernel.Arch
 
 				case Syscall.DebugPrint:
 					return DebugPrint(process, frame->A0, frame->A1);
+
+				case Syscall.DebugDump:
+					DebugDump(process, thread);
+					return 0;
+
+				case Syscall.FlushWriteBuffers:
+					Scheduler.SerializeOthers();
+					return 0;
 
 				case Syscall.ExitProcess:
 					process.Terminate((int)frame->A0);
@@ -452,7 +461,7 @@ namespace Alloy.Kernel.Arch
 		{
 			if (process.Handles.Get(frame->A0) is not KUserThread target || target.Process != process || target == caller)
 				return Error(SyscallError.InvalidHandle);
-			if (target.Thread.State == ThreadState.Running)
+			if (!target.IsStopped)
 				return Error(SyscallError.Busy);
 			Span<byte> buffer = stackalloc byte[WindowsContext.Size];
 			if (!UserMemory.CopyFrom(buffer, frame->A1))
@@ -460,7 +469,30 @@ namespace Alloy.Kernel.Arch
 
 			if ((Syscall)frame->Number == Syscall.SetThreadContext)
 			{
+				if (target.ReadAtEntry != target.Entries || target.InSystemCall)
+				{
+					SpanWriter warning = new SpanWriter(stackalloc char[200]);
+					warning.Append("STALE CONTEXT WRITE: thread ");
+					warning.Append(target.Id);
+					warning.Append(" read at entry ");
+					warning.Append(target.ReadAtEntry);
+					warning.Append(", now entry ");
+					warning.Append(target.Entries);
+					warning.Append(", ");
+					warning.Append(target.Thread.State == ThreadState.Running ? "running" : target.Thread.State == ThreadState.Ready ? "ready" : target.Thread.State == ThreadState.Waiting ? "waiting" : "gone");
+					warning.Append(" on ");
+					warning.Append(target.Thread.Processor);
+					warning.Append(", suspend ");
+					warning.Append(target.SuspendCount);
+					warning.Append(", frame ");
+					warning.Append(target.InSystemCall ? "syscall" : "interrupt");
+					warning.Append(", caller on ");
+					warning.Append(caller.Thread.Processor);
+					Log.WriteLine(ref warning);
+				}
 				UserContext.FromContext(buffer, target.Frame);
+				target.ContextWrites++;
+				target.LastWrittenRip = target.Frame->Rip;
 				return 0;
 			}
 			uint requested = UserContext.ContextFlagsOf(buffer);
@@ -468,6 +500,8 @@ namespace Alloy.Kernel.Arch
 			if ((requested & WindowsContext.ExceptionRequest) != 0)
 				flags |= WindowsContext.ExceptionReporting | (target.InSystemCall ? WindowsContext.ServiceActive : 0);
 			UserContext.ToContext(target.Frame, buffer, flags);
+			target.ContextReads++;
+			target.ReadAtEntry = target.Entries;
 			return UserMemory.CopyTo(frame->A1, buffer) ? 0 : Error(SyscallError.InvalidPointer);
 		}
 
@@ -535,6 +569,50 @@ namespace Alloy.Kernel.Arch
 			}
 			KProcess child = KProcess.Create(commandLine.Slice(0, count), argument, process.CurrentDirectory, input, output, error, domain, required);
 			return child == null ? Error(required ? SyscallError.AccessDenied : SyscallError.NotFound) : process.Handles.Add(child);
+		}
+
+		// Every thread of the process as the kernel sees it, to the log, for a program that is about to fail fast
+		private static unsafe void DebugDump(KProcess process, KUserThread caller)
+		{
+			Span<char> buffer = stackalloc char[200];
+			SpanWriter header = new SpanWriter(buffer);
+			header.Append("  process ");
+			header.Append(process.Name);
+			header.Append(": user faults delivered ");
+			header.Append(process.Faults);
+			Log.WriteLine(ref header);
+			for (KUserThread user = process.FirstThread; user != null; user = user.NextInProcess)
+			{
+				SpanWriter line = new SpanWriter(buffer);
+				line.Append("  thread ");
+				line.Append(user.Id);
+				line.Append(user == caller ? " (caller)" : "");
+				line.Append(": ");
+				line.Append(user.Thread.State == ThreadState.Running ? "running" : user.Thread.State == ThreadState.Ready ? "ready" : user.Thread.State == ThreadState.Waiting ? "waiting" : "gone");
+				line.Append(" on ");
+				line.Append(user.Thread.Processor);
+				line.Append(", suspend ");
+				line.Append(user.SuspendCount);
+				line.Append(", frame ");
+				line.Append(user.Frame->Vector == InterruptFrame.SyscallVector ? "syscall" : "interrupt");
+				line.Append(' ');
+				line.Append((int)user.Frame->Vector);
+				line.Append(" cs ");
+				line.Append((int)user.Frame->Cs);
+				line.Append(" rip 0x");
+				line.AppendHex(user.Frame->Rip, 12);
+				line.Append(" rsp 0x");
+				line.AppendHex(user.Frame->Rsp, 12);
+				line.Append(", reads ");
+				line.Append(user.ContextReads);
+				line.Append(", writes ");
+				line.Append(user.ContextWrites);
+				line.Append(", last written rip 0x");
+				line.AppendHex(user.LastWrittenRip, 12);
+				line.Append(", ticks ");
+				line.Append((int)user.Thread.RunTicks);
+				Log.WriteLine(ref line);
+			}
 		}
 
 		// A path from the caller made absolute against the process's current directory; false if it can't be read or is too long once resolved

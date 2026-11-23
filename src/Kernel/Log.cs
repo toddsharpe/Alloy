@@ -17,12 +17,14 @@ namespace Alloy.Kernel
 			Environment.SetFailFastWriter(&WriteFailFast);
 		}
 
+		private static Ke.SpinLock s_lock;
+
 		public static void WriteLine(ReadOnlySpan<char> text)
 		{
-			ulong flags = Ke.Scheduler.Lock();
+			ulong flags = s_lock.Acquire();
 			Serial(text);
 			Diag.Console.WriteLine(text);
-			Ke.Scheduler.Unlock(flags);
+			s_lock.Release(flags);
 		}
 
 		public static void WriteLine(ref SpanWriter writer) => WriteLine(writer.Written);

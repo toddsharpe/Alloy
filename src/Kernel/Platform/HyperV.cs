@@ -61,6 +61,7 @@ namespace Alloy.Kernel.Platform
 		private static unsafe ReferenceTscPage* s_tsc;
 		private static unsafe void* s_hypercallPage;
 		private static ulong s_postPage;
+		private static SpinLock s_postLock;
 
 		// The vector each SINT is unmasked onto, applied on every processor's SynIC (they are per virtual processor)
 		private static int[] s_sintVectors;
@@ -190,7 +191,7 @@ namespace Alloy.Kernel.Platform
 		{
 			if (payload.Length > MessagePayloadSize)
 				return StatusInsufficientBuffers;
-			ulong flags = Ke.Scheduler.Lock();
+			ulong flags = s_postLock.Acquire();
 			Span<byte> input = PhysicalMemory.Window(s_postPage, MemoryLayout.PageSize);
 			BinaryPrimitives.WriteUInt32LittleEndian(input, connectionId);
 			BinaryPrimitives.WriteUInt32LittleEndian(input.Slice(4), 0);
@@ -198,7 +199,7 @@ namespace Alloy.Kernel.Platform
 			BinaryPrimitives.WriteUInt32LittleEndian(input.Slice(12), (uint)payload.Length);
 			payload.CopyTo(input.Slice(16));
 			ushort status = (ushort)Hypercall(CallPostMessage, s_postPage, 0);
-			Ke.Scheduler.Unlock(flags);
+			s_postLock.Release(flags);
 			return status;
 		}
 

@@ -76,16 +76,23 @@ namespace Alloy.Kernel.Arch
 			if (vector < FirstExternal)
 			{
 				HandleException(frame);
-				return;
+			}
+			else
+			{
+				delegate*<InterruptFrame*, void> handler = s_handlers == null ? null : s_handlers[vector];
+				if (handler == null)
+					Bugcheck.Fatal(frame, "unexpected interrupt");
+				handler(frame);
 			}
 
-			delegate*<InterruptFrame*, void> handler = s_handlers == null ? null : s_handlers[vector];
-			if (handler == null)
-				Bugcheck.Fatal(frame, "unexpected interrupt");
-			handler(frame);
-
+			// Every return to ring 3 passes here, a fault delivered to the process's dispatcher included: a suspended or ending thread must not run user code
 			if (frame->FromUser && Scheduler.Current.Owner is KUserThread user)
+			{
+				user.Entries++;
+				if (vector < FirstExternal)
+					user.Process.Faults++;
 				user.ReturningToUser();
+			}
 		}
 
 		private static unsafe void HandleException(InterruptFrame* frame)

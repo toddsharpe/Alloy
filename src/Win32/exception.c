@@ -124,6 +124,19 @@ void RaiseFailFastException(EXCEPTION_RECORD* record, CONTEXT* context, DWORD fl
 	if (record != NULL && record->NumberParameters >= 2)
 		PhxLogFormat("  access %s at %016llX", record->ExceptionInformation[0] == 8 ? "execute" : record->ExceptionInformation[0] ? "write" : "read", (ULONG64)record->ExceptionInformation[1]);
 	PhxDumpContext(context);
+	if (record == NULL && context == NULL)
+	{
+		// The runtime's own fail fast carries no record; the registers and stack here, and the callers, are what there is to go on
+		CONTEXT captured;
+		RtlCaptureContext(&captured);
+		PhxDumpContext(&captured);
+		PVOID callers[16];
+		WORD count = RtlCaptureStackBackTrace(0, 16, callers, NULL);
+		for (WORD i = 0; i < count; i++)
+			PhxLogFormat("  caller %u: %p", (unsigned)i, callers[i]);
+		PhxLogFlush();
+		PhxSyscall0(PhxSysDebugDump);
+	}
 	PhxFatal(code, "FailFast: exception 0x%08X at %p", code, address);
 }
 

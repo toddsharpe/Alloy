@@ -43,6 +43,8 @@
 			<LinkerArg Remove="/DEFAULTLIB:ucrt.lib" />
 			<LinkerArg Include="/NODEFAULTLIB" />
 			<LinkerArg Include="&quot;$(AlloyWin32Lib)&quot;" />
+			<!-- As an input of LinkNative too, so a change to the layer alone relinks the app -->
+			<NativeLibrary Include="$(AlloyWin32Lib)" />
 			<LinkerArg Include="&quot;$(AlloyMsvcLib)libcmt.lib&quot;" />
 			<LinkerArg Include="&quot;$(AlloyMsvcLib)libvcruntime.lib&quot;" />
 			<LinkerArg Include="/MAP:&quot;$(NativeOutputPath)$(AssemblyName).map&quot;" />

@@ -533,6 +533,8 @@ enum PhxSyscallNumber
 {
 	PhxSysGetTickCount = 0x100,
 	PhxSysDebugPrint = 0x101,
+	PhxSysDebugDump = 0x108,
+	PhxSysFlushWriteBuffers = 0x109,
 	PhxSysGetSystemTime = 0x102,
 	PhxSysQueryTime = 0x103,
 	PhxSysGetMemoryStatus = 0x104,
