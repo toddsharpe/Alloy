@@ -198,6 +198,8 @@ namespace Alloy.Kernel.Ps
 
 			KUserThread thread = KUserThread.Create(this, entry, stackTop - 40, argument, teb, suspended);
 			thread.StackReservation = stack;
+			if (Space.TryTranslate(teb, out ulong tebPhysical))
+				thread.TebPhysical = tebPhysical;
 			WriteUser(teb + Teb.StackBase, stackTop);
 			WriteUser(teb + Teb.StackLimit, stack + MemoryLayout.PageSize);
 			WriteUser(teb + Teb.Self, teb);
@@ -380,6 +382,9 @@ namespace Alloy.Kernel.Ps
 		public KUserThread NextInProcess;
 		public int ExitCode = (int)ThreadFlags.StillActive;
 		public ulong StackReservation;
+
+		// The TEB's first page, so the scheduler can note the processor in it without the thread's tables loaded
+		public ulong TebPhysical;
 
 		private readonly ulong _entry;
 		private readonly ulong _stack;

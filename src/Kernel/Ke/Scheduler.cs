@@ -2,6 +2,7 @@
 using System.Runtime;
 using System.Runtime.CompilerServices;
 using System.Threading;
+using Alloy.Abi;
 using Alloy.Arch.X64;
 using Alloy.Kernel.Arch;
 using Alloy.Kernel.Mm;
@@ -454,8 +455,8 @@ namespace Alloy.Kernel.Ke
 		[RuntimeExport("KiThreadStarted")]
 		private static void ThreadStarted() => FinishSwitch();
 
-		// Per-thread CPU state: the kernel stack for entries from ring 3, and for user threads their address space and GS base
-		private static void Enter(KProcessor cpu, KThread next)
+		// Per-thread CPU state: the kernel stack for entries from ring 3, and for user threads their address space, GS base and the processor noted in the TEB
+		private static unsafe void Enter(KProcessor cpu, KThread next)
 		{
 			if (next.StackPhysical != 0)
 				SystemCalls.SetKernelStack(next.StackTop);
@@ -467,6 +468,8 @@ namespace Alloy.Kernel.Ke
 					Cpu.WriteCr3(cpu.Cr3);
 				}
 				Cpu.WriteMsr(SystemCalls.KernelGsBaseMsr, user.Teb);
+				if (user.TebPhysical != 0)
+					*(uint*)BootInfo.ToVirtual(user.TebPhysical + (ulong)Teb.CurrentProcessor) = (uint)cpu.Index;
 			}
 		}
 

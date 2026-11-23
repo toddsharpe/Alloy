@@ -147,6 +147,7 @@ namespace Alloy.Abi
 		public const int ThreadLocalStorage = 0x58;
 		public const int ProcessBlock = 0x60;
 		public const int LastError = 0x68;
+		public const int CurrentProcessor = 0x70;
 		public const int DeallocationStack = 0x1478;
 		public const int UserReserved = 0x100;
 	}

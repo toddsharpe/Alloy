@@ -122,8 +122,8 @@ void GetSystemInfo(SYSTEM_INFO* info)
 	info->dwPageSize = PhxPageSize;
 	info->lpMinimumApplicationAddress = (PVOID)0x10000;
 	info->lpMaximumApplicationAddress = (PVOID)0x00007FFFFFFEFFFF;
-	info->dwActiveProcessorMask = 1;
-	info->dwNumberOfProcessors = 1;
+	info->dwActiveProcessorMask = PhxProcessorMask();
+	info->dwNumberOfProcessors = g_phx.Processors;
 	info->dwProcessorType = 8664;
 	info->dwAllocationGranularity = 0x10000;
 	info->wProcessorLevel = (WORD)(family == 0xF ? family + ((cpu[0] >> 20) & 0xFF) : family);
