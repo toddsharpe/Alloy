@@ -53,8 +53,12 @@ namespace Alloy.Apps.WMSvr
 		private static uint s_address;
 		private static string s_addressText = Offline;
 
+		// The whole screen after a structural change; after presents alone, the desktop under the damaged rectangle, the windows touching it in z-order, and only that rectangle to video memory
+		// A window drawn whole may overpaint one above it outside the rectangle, but that part of the back buffer is never shown before a pass that redraws both
 		private static void Composite()
 		{
+			bool full = s_damageAll || s_damage.IsEmpty || FullscreenActive || s_switching || s_startMenuOpen;
+			Rect damage = full ? new Rect(0, 0, s_screen.Width, s_screen.Height) : Clip(s_damage);
 			if (FullscreenActive)
 			{
 				// A fullscreen window covers everything, with black bars where its shape doesn't match the screen
@@ -64,18 +68,41 @@ namespace Alloy.Apps.WMSvr
 			}
 			else
 			{
-				s_back.Blit(0, 0, in s_desktop);
+				if (full)
+					s_back.Blit(0, 0, in s_desktop);
+				else
+					s_back.Blit(damage.X, damage.Y, in s_desktop, damage.X, damage.Y, damage.Width, damage.Height);
 				for (int i = s_zcount - 1; i >= 0; i--)
 				{
-					if (!s_zorder[i].Minimized)
-						DrawWindow(s_zorder[i]);
+					WmWindow window = s_zorder[i];
+					if (!window.Minimized && (full || Outer(window).Intersects(damage)))
+						DrawWindow(window);
 				}
 				DrawTaskbar();
 				DrawStartMenu();
 			}
 			DrawSwitcher();
-			s_screen.Blit(0, 0, in s_back);
-			SystemCall.Invoke(Syscall.FlushFramebuffer);
+			if (full)
+			{
+				s_screen.Blit(0, 0, in s_back);
+				SystemCall.Invoke(Syscall.FlushFramebuffer);
+			}
+			else
+			{
+				s_screen.Blit(damage.X, damage.Y, in s_back, damage.X, damage.Y, damage.Width, damage.Height);
+				SystemCall.Invoke(Syscall.FlushFramebuffer, (ulong)damage.X, (ulong)damage.Y, (ulong)(damage.X + damage.Width), (ulong)(damage.Y + damage.Height));
+			}
+			s_damage = default;
+			s_damageAll = false;
+		}
+
+		private static Rect Clip(Rect rect)
+		{
+			int x0 = Math.Max(rect.X, 0);
+			int y0 = Math.Max(rect.Y, 0);
+			int x1 = Math.Min(rect.X + rect.Width, s_screen.Width);
+			int y1 = Math.Min(rect.Y + rect.Height, s_screen.Height);
+			return new Rect(x0, y0, Math.Max(x1 - x0, 0), Math.Max(y1 - y0, 0));
 		}
 
 		// A near-black field with a faint ember glow rising from the bottom edge and the wordmark pressed in, drawn once

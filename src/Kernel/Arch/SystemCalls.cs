@@ -358,7 +358,7 @@ namespace Alloy.Kernel.Arch
 					return MapFramebuffer(process, frame->A0);
 
 				case Syscall.FlushFramebuffer:
-					Platform.SyntheticVideo.Active?.Flush();
+					Platform.SyntheticVideo.Active?.Flush((int)frame->A0, (int)frame->A1, (int)frame->A2, (int)frame->A3);
 					return 0;
 
 				case Syscall.NetSend:
