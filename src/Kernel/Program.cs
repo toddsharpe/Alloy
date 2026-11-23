@@ -58,6 +58,7 @@ namespace Alloy.Kernel
 			Heap.Initialize();
 			KernelEnvironment.HeapAllocate = &Heap.Allocate;
 			KernelEnvironment.HeapFree = &FreeBlock;
+			KProcessor.InitializeBoot();
 			Interrupts.Initialize();
 			EnableProtection();
 
@@ -71,6 +72,7 @@ namespace Alloy.Kernel
 			Log.WriteLine(ref line);
 
 			HyperV.Initialize();
+			Acpi.Initialize(info);
 			Interrupts.Register(0xFF, &SpuriousInterrupt);
 			SystemCalls.Initialize();
 			Scheduler.Initialize();

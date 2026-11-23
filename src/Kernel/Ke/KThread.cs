@@ -33,6 +33,12 @@ namespace Alloy.Kernel.Ke
 		public bool InWait;
 		public object Owner;
 
+		// A processor's idle thread never joins the ready queue
+		public bool IsIdle;
+
+		// The kernel lock depth this thread was switched out at, restored onto whichever processor resumes it
+		public int LockDepth;
+
 		private KThread(string name)
 		{
 			Id = ++s_nextId;
