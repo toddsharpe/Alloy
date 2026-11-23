@@ -40,6 +40,7 @@ namespace Alloy.Kernel.Ps
 		private ulong _stackSize = MinimumStack;
 		private int _threadCount;
 		private KUserThread _threads;
+		private ulong _exitedTicks;
 		private bool _exited;
 		private KProcess _next;
 
@@ -169,6 +170,10 @@ namespace Alloy.Kernel.Ps
 				entry.Threads = (uint)process._threadCount;
 				entry.VirtualSize = process.Space.CommittedBytes(process);
 				entry.Domain = (uint)process.Space.Id;
+				ulong ticks = process._exitedTicks;
+				for (KUserThread thread = process._threads; thread != null; thread = thread.NextInProcess)
+					ticks += thread.Thread.RunTicks;
+				entry.CpuTicks = ticks;
 				Span<byte> name = entry.Name;
 				for (int i = 0; i < process.Name.Length && i < ProcessEntry.MaxName - 1; i++)
 					name[i] = (byte)process.Name[i];
@@ -253,6 +258,7 @@ namespace Alloy.Kernel.Ps
 					}
 				}
 			}
+			_exitedTicks += thread.Thread.RunTicks;
 			bool last = --_threadCount == 0;
 			Scheduler.Unlock(flags);
 			if (!last)

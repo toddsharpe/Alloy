@@ -36,6 +36,9 @@ namespace Alloy.Kernel.Ke
 		// A processor's idle thread never joins the ready queue
 		public bool IsIdle;
 
+		// Timer ticks that found this thread running; an idle thread's are its processor's idle time
+		public ulong RunTicks;
+
 		// The kernel lock depth this thread was switched out at, restored onto whichever processor resumes it
 		public int LockDepth;
 

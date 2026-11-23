@@ -19,11 +19,11 @@ namespace Alloy.Apps.Ps
 				return 1;
 			}
 
-			Console.WriteLine($"{"NAME",-20} {"ID",6} {"DOMAIN",6} {"VIRT(KB)",10} {"THREADS",8}");
+			Console.WriteLine($"{"NAME",-20} {"ID",6} {"DOMAIN",6} {"VIRT(KB)",10} {"THREADS",8} {"CPU(s)",8}");
 			for (int i = 0; i < count; i++)
 			{
 				ref ProcessEntry process = ref processes[i];
-				Console.WriteLine($"{Kernel.Name(in process),-20} {process.Id,6} {process.Domain,6} {process.VirtualSize / 1024,10} {process.Threads,8}");
+				Console.WriteLine($"{Kernel.Name(in process),-20} {process.Id,6} {process.Domain,6} {process.VirtualSize / 1024,10} {process.Threads,8} {process.CpuTicks / 1000.0,8:F1}");
 			}
 			return 0;
 		}

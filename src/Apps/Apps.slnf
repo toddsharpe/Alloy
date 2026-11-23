@@ -10,6 +10,7 @@
       "src\\Apps\\GcStress\\GcStress.csproj",
       "src\\Apps\\DomainTest\\DomainTest.csproj",
       "src\\Apps\\SmpTest\\SmpTest.csproj",
+      "src\\Apps\\Top\\Top.csproj",
       "src\\Apps\\FontTest\\FontTest.csproj",
       "src\\Apps\\Hello\\Hello.csproj",
       "src\\Apps\\Http\\Http.csproj",

@@ -537,6 +537,7 @@ enum PhxSyscallNumber
 	PhxSysQueryTime = 0x103,
 	PhxSysGetMemoryStatus = 0x104,
 	PhxSysGetProcessorCount = 0x106,
+	PhxSysGetProcessorTimes = 0x107,
 	PhxSysExitProcess = 0x200,
 	PhxSysGetProcessId = 0x202,
 	PhxSysGetProcesses = 0x204,
@@ -581,7 +582,7 @@ LONG64 PhxSyscall(ULONG64 number, ULONG64 a0, ULONG64 a1, ULONG64 a2, ULONG64 a3
 // The kernel's SystemTime, MemoryStatus and ProcessEntry (Abi/Syscalls.cs)
 typedef struct { WORD Year, Month, Day, Hour, Minute, Second, Milliseconds, Reserved; } PhxSystemTime;
 typedef struct { ULONG64 TotalPhysical; ULONG64 AvailablePhysical; } PhxMemoryStatus;
-typedef struct { DWORD Id; DWORD Threads; ULONG64 VirtualSize; char Name[32]; DWORD Domain; DWORD Reserved; } PhxProcessEntry;
+typedef struct { DWORD Id; DWORD Threads; ULONG64 VirtualSize; char Name[32]; DWORD Domain; DWORD Reserved; ULONG64 CpuTicks; } PhxProcessEntry;
 
 // The thread block behind gs: Windows' offsets for what native code reads directly (Abi/Windows.cs Teb), the layer's own fields from 0x100
 typedef struct PhxTeb
