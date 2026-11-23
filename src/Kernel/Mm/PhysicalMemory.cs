@@ -10,6 +10,7 @@ namespace Alloy.Kernel.Mm
 		private const ulong ReservedLow = 0x100000;
 
 		private static BitmapAllocator s_pages;
+		private static Ke.SpinLock s_lock;
 
 		public static ulong FreePages => s_pages.FreeCount;
 
@@ -52,9 +53,9 @@ namespace Alloy.Kernel.Mm
 		// Zeroed, physically contiguous pages; returns 0 when out of memory
 		public static unsafe ulong Allocate(ulong pages = 1)
 		{
-			ulong state = Ke.Scheduler.Lock();
+			ulong state = s_lock.Acquire();
 			ulong index = s_pages.Allocate(pages);
-			Ke.Scheduler.Unlock(state);
+			s_lock.Release(state);
 			if (index == ulong.MaxValue)
 				return 0;
 			ulong physical = index << MemoryLayout.PageShift;
@@ -64,9 +65,9 @@ namespace Alloy.Kernel.Mm
 
 		public static void Free(ulong physical, ulong pages = 1)
 		{
-			ulong state = Ke.Scheduler.Lock();
+			ulong state = s_lock.Acquire();
 			s_pages.MarkFree(physical >> MemoryLayout.PageShift, pages);
-			Ke.Scheduler.Unlock(state);
+			s_lock.Release(state);
 		}
 
 		public static ulong AllocatePageTable() => Allocate(1);

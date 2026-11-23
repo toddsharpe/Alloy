@@ -1,3 +1,4 @@
+using System.Threading;
 using Alloy.Kernel.Ke;
 
 namespace Alloy.Kernel.Ob
@@ -9,12 +10,12 @@ namespace Alloy.Kernel.Ob
 
 		public override bool IsSignaled => false;
 
-		// Handles, queued messages and the endpoint registry each hold a reference
-		public void AddReference() => _references++;
+		// Handles, queued messages and the endpoint registry each hold a reference; threads on several processors may add and drop them at once
+		public void AddReference() => Interlocked.Increment(ref _references);
 
 		public void Release()
 		{
-			if (--_references == 0)
+			if (Interlocked.Decrement(ref _references) == 0)
 				Close();
 		}
 
@@ -25,11 +26,21 @@ namespace Alloy.Kernel.Ob
 	}
 
 	// Per-process handles: small integers indexing a growable table; 0 is never a valid handle
+	// The process's threads use it from several processors at once, so a lock covers the table; a reference is dropped outside it, since closing an object may wait
 	internal sealed class HandleTable
 	{
 		private KObject[] _objects = new KObject[16];
+		private SpinLock _lock;
 
 		public long Add(KObject value)
+		{
+			ulong flags = _lock.Acquire();
+			long handle = AddLocked(value);
+			_lock.Release(flags);
+			return handle;
+		}
+
+		private long AddLocked(KObject value)
 		{
 			for (int i = 1; i < _objects.Length; i++)
 			{
@@ -52,27 +63,42 @@ namespace Alloy.Kernel.Ob
 			return handle;
 		}
 
-		public KObject Get(ulong handle) => handle != 0 && handle < (ulong)_objects.Length ? _objects[handle] : null;
+		public KObject Get(ulong handle)
+		{
+			ulong flags = _lock.Acquire();
+			KObject value = handle != 0 && handle < (ulong)_objects.Length ? _objects[handle] : null;
+			_lock.Release(flags);
+			return value;
+		}
 
 		public bool Remove(ulong handle)
 		{
-			KObject value = Get(handle);
+			ulong flags = _lock.Acquire();
+			KObject value = handle != 0 && handle < (ulong)_objects.Length ? _objects[handle] : null;
+			if (value != null)
+				_objects[handle] = null;
+			_lock.Release(flags);
 			if (value == null)
 				return false;
-			_objects[handle] = null;
 			value.Release();
 			return true;
 		}
 
 		public void CloseAll()
 		{
-			for (int i = 1; i < _objects.Length; i++)
+			while (true)
 			{
-				if (_objects[i] != null)
+				ulong flags = _lock.Acquire();
+				KObject value = null;
+				for (int i = 1; i < _objects.Length && value == null; i++)
 				{
-					_objects[i].Release();
+					value = _objects[i];
 					_objects[i] = null;
 				}
+				_lock.Release(flags);
+				if (value == null)
+					return;
+				value.Release();
 			}
 		}
 	}

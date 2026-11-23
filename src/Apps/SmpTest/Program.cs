@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Text;
 using System.Threading;
+using Alloy.Sdk;
 
 namespace Alloy.Apps.SmpTest
 {
@@ -23,9 +24,50 @@ namespace Alloy.Apps.SmpTest
 				where.Append($" {i}:{seen[i]}");
 			Console.WriteLine($"smptest: 1 thread {single:F0} M ops/s, {processors} threads {all:F0} M ops/s, speedup {speedup:F2}x; samples per processor:{where}");
 
+			// Kernel-bound work: a yield and an event created and closed per step, which take the kernel's locks rather than the ALU
+			double kernelSingle = MeasureKernel(1);
+			double kernelAll = MeasureKernel(processors);
+			Console.WriteLine($"smptest: kernel: 1 thread {kernelSingle:F0} k steps/s, {processors} threads {kernelAll:F0} k steps/s, speedup {kernelAll / kernelSingle:F2}x");
+
 			bool pass = processors == 1 ? true : speedup > 1.5 && CountSeen(seen) > 1;
 			Console.WriteLine(pass ? "smptest: PASS" : "smptest: FAIL");
 			return pass ? 0 : 1;
+		}
+
+		// Thousands of kernel steps per second over all threads
+		private static double MeasureKernel(int threads)
+		{
+			long[] counts = new long[threads];
+			Thread[] workers = new Thread[threads];
+			Stopwatch clock = Stopwatch.StartNew();
+			for (int t = 0; t < threads; t++)
+			{
+				int index = t;
+				workers[t] = new Thread(() =>
+				{
+					long count = 0;
+					while (clock.ElapsedMilliseconds < Seconds * 1000)
+					{
+						for (int i = 0; i < 100; i++)
+						{
+							Kernel.Yield();
+							long handle = Event.Create();
+							if (handle > 0)
+								Kernel.Close(handle);
+						}
+						count += 100;
+					}
+					counts[index] = count;
+				});
+				workers[t].Start();
+			}
+			foreach (Thread worker in workers)
+				worker.Join();
+			double elapsed = clock.Elapsed.TotalSeconds;
+			long total = 0;
+			foreach (long count in counts)
+				total += count;
+			return total / elapsed / 1000;
 		}
 
 		// Millions of operations per second over all threads, and how many samples each processor took

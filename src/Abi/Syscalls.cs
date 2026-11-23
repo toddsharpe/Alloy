@@ -13,6 +13,8 @@ namespace Alloy.Abi
 		PublishValue = 0x105,
 		GetProcessorCount = 0x106,
 		GetProcessorTimes = 0x107,
+		DebugDump = 0x108,
+		FlushWriteBuffers = 0x109,
 
 		ExitProcess = 0x200,
 		CreateProcess = 0x201,

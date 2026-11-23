@@ -17,6 +17,9 @@ namespace Alloy.Kernel.Ke
 	{
 		public const ulong TickHz = 1000;
 
+		// How long an idle processor polls before halting, in 100 ns units: an IPI and an exit from HLT cost microseconds each in a VM
+		private const ulong IdleSpinTicks = 1000;
+
 		// Interprocessor interrupts: a processor is asked to reschedule (and so to pass through the kernel), to flush its TLB, or to stop for a bugcheck
 		public const int RescheduleVector = 0xF0;
 		public const int FlushVector = 0xF1;
@@ -31,14 +34,13 @@ namespace Alloy.Kernel.Ke
 		private static bool s_flushEvict;
 		private static int s_flushPending;
 
-		private static KThread s_readyHead;
-		private static KThread s_readyTail;
+		private static int s_readyTotal;
 		private static KThread s_sleeping;
 		private static KThread s_dead;
 		private static KEvent s_reap;
 		private static bool s_running;
 
-		public static KThread Current => KProcessor.Current.Running;
+		public static KThread Current => KProcessor.CurrentThread;
 
 		public static ulong Ticks { get; private set; }
 
@@ -50,7 +52,7 @@ namespace Alloy.Kernel.Ke
 		public static unsafe void Initialize()
 		{
 			KProcessor cpu = KProcessor.Current;
-			cpu.Running = KThread.ForCurrent("boot");
+			cpu.SetRunning(KThread.ForCurrent("boot"));
 			cpu.Running.OnProcessor = 1;
 			ThreadCount = 1;
 			cpu.Idle = KThread.Create("idle", &IdleLoop, null);
@@ -194,6 +196,42 @@ namespace Alloy.Kernel.Ke
 			Volatile.Write(ref s_flushLock, 0);
 		}
 
+		// Every other processor takes an interrupt, which drains its store buffer, before this returns: FlushProcessWriteBuffers, for a handshake that stores on one side and loads on the other
+		public static void SerializeOthers()
+		{
+			if (KProcessor.Count == 1)
+				return;
+			if ((Cpu.ReadFlags() & 0x200) == 0)
+				System.Environment.FailFast("FAILFAST: a write buffer flush with interrupts off");
+			while (Interlocked.CompareExchange(ref s_flushLock, 1, 0) != 0)
+				Cpu.Pause();
+			ulong mask = 0;
+			int pending = 0;
+			ulong flags = Lock();
+			KProcessor me = KProcessor.Current;
+			for (int i = 0; i < KProcessor.Count; i++)
+			{
+				KProcessor processor = KProcessor.At(i);
+				if (processor != me)
+				{
+					mask |= 1UL << (int)processor.ApicId;
+					pending++;
+				}
+			}
+			Unlock(flags);
+			if (mask != 0)
+			{
+				// No processor holds root 0, so the handler only answers
+				s_flushRoot = 0;
+				s_flushEvict = false;
+				Volatile.Write(ref s_flushPending, pending);
+				HyperV.SendIpi(FlushVector, mask);
+				while (Volatile.Read(ref s_flushPending) > 0)
+					Cpu.Pause();
+			}
+			Volatile.Write(ref s_flushLock, 0);
+		}
+
 		// Stops every other processor where it is, for a bugcheck
 		public static void FreezeOthers()
 		{
@@ -256,6 +294,8 @@ namespace Alloy.Kernel.Ke
 				line.Append(processor.Reschedules);
 				line.Append(", flushes ");
 				line.Append(processor.Flushes);
+				line.Append(", ready ");
+				line.Append(processor.ReadyCount);
 				Log.Serial(line.Written);
 			}
 			SpanWriter state = new SpanWriter(buffer);
@@ -265,8 +305,8 @@ namespace Alloy.Kernel.Ke
 			state.Append(s_flushPending);
 			state.Append(" of root 0x");
 			state.AppendHex(s_flushRoot, 8);
-			state.Append(", ready queue ");
-			state.Append(s_readyHead == null ? "empty" : s_readyHead.Name);
+			state.Append(", ready threads ");
+			state.Append(s_readyTotal);
 			Log.Serial(state.Written);
 		}
 
@@ -336,7 +376,7 @@ namespace Alloy.Kernel.Ke
 				MakeReady(thread);
 			}
 
-			if (s_readyHead != null)
+			if (HasWork())
 			{
 				MakeReady(Current, false);
 				Switch();
@@ -350,7 +390,7 @@ namespace Alloy.Kernel.Ke
 			if (!s_running)
 				return;
 			ulong flags = Lock();
-			if (s_readyHead != null)
+			if (HasWork())
 			{
 				MakeReady(Current, false);
 				Switch();
@@ -358,35 +398,92 @@ namespace Alloy.Kernel.Ke
 			Unlock(flags);
 		}
 
-		// Requeuing the thread that is running (a tick, a yield) wakes nobody; a thread that becomes runnable wakes an idle processor to take it
+		// This processor has something to run besides what it is running: its own queue, or, when idle, anyone's
+		private static bool HasWork()
+		{
+			KProcessor cpu = KProcessor.Current;
+			return cpu.ReadyCount != 0 || (cpu.Running.IsIdle && s_readyTotal != 0);
+		}
+
+		// Requeuing the thread that is running (a tick, a yield) keeps it on this processor; a thread that becomes runnable goes to the processor chosen for it, woken if idle
 		private static void MakeReady(KThread thread, bool wake = true)
 		{
 			if (thread.IsIdle)
 				return;
+			if (wake && thread.State == ThreadState.Running)
+				System.Environment.FailFast("FAILFAST: waking a running thread");
 			thread.State = ThreadState.Ready;
-			thread.Next = null;
-			if (s_readyTail == null)
-				s_readyHead = thread;
-			else
-				s_readyTail.Next = thread;
-			s_readyTail = thread;
-			if (wake)
-				WakeAnIdleProcessor();
+			KProcessor target = wake ? ChooseProcessor(thread) : KProcessor.Current;
+			Enqueue(target, thread);
+			// A polling idle processor sees the queue by itself; the enqueue must be visible before its spinning flag is read (it fences the other way round)
+			Interlocked.MemoryBarrier();
+			if (wake && target != KProcessor.Current && target.Running != null && target.Running.IsIdle && Volatile.Read(ref target.IdleSpinning) == 0)
+				HyperV.SendIpi(RescheduleVector, 1UL << (int)target.ApicId);
 		}
 
-		// A processor sitting in its idle loop picks the new thread up now rather than at its next tick
-		private static void WakeAnIdleProcessor()
+		// The processor the thread last ran on when it is idle, for its caches; otherwise any idle one; otherwise the shortest queue, its own on a tie
+		private static KProcessor ChooseProcessor(KThread thread)
 		{
-			int me = KProcessor.Current.Index;
+			KProcessor last = KProcessor.At(thread.Processor);
+			if (last.Running != null && last.Running.IsIdle)
+				return last;
+			KProcessor best = last;
 			for (int i = 0; i < KProcessor.Count; i++)
 			{
 				KProcessor processor = KProcessor.At(i);
-				if (i != me && processor.Running != null && processor.Running.IsIdle)
-				{
-					HyperV.SendIpi(RescheduleVector, 1UL << (int)processor.ApicId);
-					return;
-				}
+				if (processor.Running != null && processor.Running.IsIdle)
+					return processor;
+				if (processor.ReadyCount < best.ReadyCount)
+					best = processor;
 			}
+			return best;
+		}
+
+		private static void Enqueue(KProcessor processor, KThread thread)
+		{
+			if (thread.Queued)
+				System.Environment.FailFast("FAILFAST: a thread enqueued twice");
+			if (thread.IsIdle)
+				System.Environment.FailFast("FAILFAST: an idle thread enqueued");
+			thread.Queued = true;
+			thread.Next = null;
+			if (processor.ReadyTail == null)
+				processor.ReadyHead = thread;
+			else
+				processor.ReadyTail.Next = thread;
+			processor.ReadyTail = thread;
+			processor.ReadyCount++;
+			s_readyTotal++;
+		}
+
+		private static KThread Dequeue(KProcessor processor)
+		{
+			KThread thread = processor.ReadyHead;
+			if (thread == null)
+				return null;
+			if (!thread.Queued || thread.State != ThreadState.Ready)
+				System.Environment.FailFast("FAILFAST: a dequeued thread that was not queued and ready");
+			thread.Queued = false;
+			processor.ReadyHead = thread.Next;
+			if (processor.ReadyHead == null)
+				processor.ReadyTail = null;
+			thread.Next = null;
+			processor.ReadyCount--;
+			s_readyTotal--;
+			return thread;
+		}
+
+		// The head of the longest queue elsewhere, for a processor with nothing of its own to run
+		private static KThread Steal(KProcessor self)
+		{
+			KProcessor richest = null;
+			for (int i = 0; i < KProcessor.Count; i++)
+			{
+				KProcessor processor = KProcessor.At(i);
+				if (processor != self && processor.ReadyCount > (richest == null ? 0 : richest.ReadyCount))
+					richest = processor;
+			}
+			return richest == null ? null : Dequeue(richest);
 		}
 
 		// The kernel lock must be held; resumes whichever thread is next on this processor, possibly the current one
@@ -395,29 +492,27 @@ namespace Alloy.Kernel.Ke
 		{
 			KProcessor cpu = KProcessor.Current;
 			KThread previous = cpu.Running;
-			KThread next = s_readyHead;
-			if (next != null)
-			{
-				s_readyHead = next.Next;
-				if (s_readyHead == null)
-					s_readyTail = null;
-				next.Next = null;
-			}
-			else
-			{
+			KThread next = Dequeue(cpu) ?? Steal(cpu);
+			if (next == null)
 				next = previous.State == ThreadState.Running ? previous : cpu.Idle;
-			}
 
 			next.State = ThreadState.Running;
 			if (next == previous)
 				return;
+			if (next.Queued)
+				System.Environment.FailFast("FAILFAST: switching to a thread still on a queue");
+			for (int i = 0; i < KProcessor.Count; i++)
+			{
+				if (KProcessor.At(i).Running == next)
+					System.Environment.FailFast("FAILFAST: switching to a thread another processor is running");
+			}
 
 			// The thread may still be mid-switch on another processor, its registers not yet saved; its successor there clears the flag (FinishSwitch)
 			while (Volatile.Read(ref next.OnProcessor) != 0)
 				Cpu.Pause();
 			next.OnProcessor = 1;
 			next.Processor = cpu.Index;
-			cpu.Running = next;
+			cpu.SetRunning(next);
 			cpu.Previous = previous;
 			previous.LockDepth = cpu.LockDepth;
 			cpu.LockDepth = next.LockDepth;
@@ -508,10 +603,34 @@ namespace Alloy.Kernel.Ke
 			}
 		}
 
+		// Polls for work a while before halting: a wake-up during the poll costs neither an IPI nor an exit from HLT
 		private static unsafe void IdleLoop(void* argument)
 		{
+			KProcessor cpu = KProcessor.Current;
 			while (true)
-				PhxHalt();
+			{
+				Volatile.Write(ref cpu.IdleSpinning, 1);
+				ulong until = HyperV.ReferenceTime() + IdleSpinTicks;
+				bool ran = false;
+				while (!ran && HyperV.ReferenceTime() < until)
+				{
+					if (Volatile.Read(ref s_readyTotal) != 0)
+					{
+						ulong flags = Lock();
+						if (HasWork())
+						{
+							Switch();
+							ran = true;
+						}
+						Unlock(flags);
+					}
+					Cpu.Pause();
+				}
+				Volatile.Write(ref cpu.IdleSpinning, 0);
+				Interlocked.MemoryBarrier();
+				if (!ran && Volatile.Read(ref s_readyTotal) == 0)
+					PhxHalt();
+			}
 		}
 
 		// Frees dead threads' stacks from a thread context, never from the timer interrupt (MetalOS's reaper)

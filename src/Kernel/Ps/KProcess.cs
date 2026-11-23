@@ -33,6 +33,9 @@ namespace Alloy.Kernel.Ps
 		// Built under the safe-code policy (PeImage.IsDomainSafe), so it may share an address space with others that were
 		public bool DomainSafe;
 
+		// User faults delivered to the process's exception dispatcher, for DebugDump
+		public int Faults;
+
 		// Where this process's relative paths start, absolute and tidy; inherited from the parent, "/" for the first process
 		public string CurrentDirectory = "/";
 
@@ -41,6 +44,9 @@ namespace Alloy.Kernel.Ps
 		private int _threadCount;
 		private KUserThread _threads;
 		private ulong _exitedTicks;
+
+		// The threads, for DebugDump
+		public KUserThread FirstThread => _threads;
 		private bool _exited;
 		private KProcess _next;
 
@@ -397,6 +403,15 @@ namespace Alloy.Kernel.Ps
 		private readonly ulong _argument;
 		private readonly KEvent _resume = new KEvent(false);
 		private int _suspendCount;
+
+		// Diagnostics: how often the context was read and written, and the last rip written (a GC redirect), for DebugDump
+		public int ContextReads;
+		public int ContextWrites;
+		public ulong LastWrittenRip;
+
+		// Entries from ring 3 (each rewrites the frame), and the entry the last context read saw: a write after another entry is a stale context
+		public int Entries;
+		public int ReadAtEntry;
 		private bool _exited;
 
 		private KUserThread(KProcess process, KThread thread, ulong entry, ulong stack, ulong argument, ulong teb, bool suspended)
@@ -429,7 +444,10 @@ namespace Alloy.Kernel.Ps
 		}
 
 		// Returns the previous suspend count; the thread stops before it next returns to ring 3, and one running on another processor is made to do so now
-		// The caller reads the target's context next (GetThreadContext), so this returns only once the target is off its processor
+		// The caller reads the target's context next (GetThreadContext), so this returns only once the target has parked or blocked: a thread that is
+		// merely queued would run again, reach the park with its frame already read, and could have been mid-switch when it was read
+		public int SuspendCount => _suspendCount;
+
 		public int Suspend()
 		{
 			ulong flags = Scheduler.Lock();
@@ -438,11 +456,14 @@ namespace Alloy.Kernel.Ps
 			Scheduler.Unlock(flags);
 			if (Thread != Scheduler.Current)
 			{
-				while (Thread.State == ThreadState.Running)
+				while (!IsStopped)
 					Scheduler.Yield();
 			}
 			return previous;
 		}
+
+		// Off every processor and every queue: parked by a suspend, blocked in a wait, or gone
+		public bool IsStopped => Thread.State == ThreadState.Waiting || Thread.State == ThreadState.Terminated;
 
 		public int Resume()
 		{
