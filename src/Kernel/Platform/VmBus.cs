@@ -79,16 +79,20 @@ namespace Alloy.Kernel.Platform
 
 		public static int OfferCount => s_offerCount;
 
+		// The boot processor's SynIC and the VMBus SINT, before any other processor starts: the host's messages and signals go to VP 0, wherever this thread later runs
+		public static unsafe void PrepareInterrupts()
+		{
+			HyperV.InitializeSynic();
+			Interrupts.Register(Vector, &OnInterrupt);
+			HyperV.EnableSint(MessageSint, Vector);
+		}
+
 		public static unsafe bool Initialize()
 		{
 			s_offers = new VmBusOffer[MaxOffers];
 			s_channels = new VmBusChannel[MaxChannels];
 			s_replyPayload = new byte[HyperV.MessagePayloadSize];
 			s_reply = new KEvent(false);
-
-			HyperV.InitializeSynic();
-			Interrupts.Register(Vector, &OnInterrupt);
-			HyperV.EnableSint(MessageSint, Vector);
 
 			// The monitor pages are only handed over; channels here signal with HvSignalEvent instead
 			Span<byte> contact = stackalloc byte[40];

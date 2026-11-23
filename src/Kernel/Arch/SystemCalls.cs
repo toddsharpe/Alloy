@@ -437,6 +437,8 @@ namespace Alloy.Kernel.Arch
 		{
 			if (process.Handles.Get(frame->A0) is not KUserThread target || target.Process != process || target == caller)
 				return Error(SyscallError.InvalidHandle);
+			if (target.Thread.State == ThreadState.Running)
+				return Error(SyscallError.Busy);
 			Span<byte> buffer = stackalloc byte[WindowsContext.Size];
 			if (!UserMemory.CopyFrom(buffer, frame->A1))
 				return Error(SyscallError.InvalidPointer);

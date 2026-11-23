@@ -85,6 +85,7 @@ namespace Alloy.Kernel
 			line.Append(Scheduler.TickHz);
 			line.Append(" Hz STIMER0 tick");
 			Log.WriteLine(ref line);
+			VmBus.PrepareInterrupts();
 			KProcessor.StartSecondaries();
 
 			bool passed = SelfTest.Run();

@@ -417,12 +417,19 @@ namespace Alloy.Kernel.Ps
 			return user;
 		}
 
-		// Returns the previous suspend count; the thread stops before it next returns to ring 3
+		// Returns the previous suspend count; the thread stops before it next returns to ring 3, and one running on another processor is made to do so now
+		// The caller reads the target's context next (GetThreadContext), so this returns only once the target is off its processor
 		public int Suspend()
 		{
 			ulong flags = Scheduler.Lock();
 			int previous = _suspendCount++;
+			Scheduler.Kick(Thread);
 			Scheduler.Unlock(flags);
+			if (Thread != Scheduler.Current)
+			{
+				while (Thread.State == ThreadState.Running)
+					Scheduler.Yield();
+			}
 			return previous;
 		}
 

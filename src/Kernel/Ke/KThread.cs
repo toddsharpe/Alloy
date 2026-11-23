@@ -39,6 +39,12 @@ namespace Alloy.Kernel.Ke
 		// The kernel lock depth this thread was switched out at, restored onto whichever processor resumes it
 		public int LockDepth;
 
+		// The processor it last ran on, for the IPI that makes it enter the kernel
+		public int Processor;
+
+		// 1 from the moment a processor switches to it until the next thread on that processor has fully taken over; no other processor may resume it before then
+		public int OnProcessor;
+
 		private KThread(string name)
 		{
 			Id = ++s_nextId;

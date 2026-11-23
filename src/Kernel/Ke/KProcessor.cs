@@ -42,11 +42,23 @@ namespace Alloy.Kernel.Ke
 		public void* Gdt;
 		public byte* Tss;
 
+		// This processor's SynIC pages (HyperV.InitializeSynic)
+		public byte* SynicMessages;
+		public byte* SynicEvents;
+
 		private ulong _stack;
 		private int _started;
 
 		// How many times the running thread has taken the kernel lock; travels with the thread across switches (Scheduler.Switch)
 		public int LockDepth;
+
+		// The thread this processor is switching away from, until the one switched in has finished taking over (Scheduler.FinishSwitch)
+		public KThread Previous;
+
+		// Interrupts taken, for the bugcheck's picture of what each processor has been doing
+		public int Ticks;
+		public int Reschedules;
+		public int Flushes;
 
 		private KProcessor(int index)
 		{
@@ -88,15 +100,45 @@ namespace Alloy.Kernel.Ke
 			s_ready = true;
 		}
 
+		// The xAPIC register page, mapped uncached once by the boot processor; every processor's APIC appears at the same address
+		private static byte* s_apic;
+
+		// The local APIC, which the hypervisor's IPIs arrive through: globally enabled, software-enabled with the spurious vector, priority threshold 0
+		// The firmware did this for the boot processor; a processor started through the hypercall has its APIC at reset, and would take timer interrupts but no IPIs
+		private static void EnableApic()
+		{
+			const uint ApicBaseMsr = 0x1B, SpuriousMsr = 0x80F, TaskPriorityMsr = 0x808;
+			const ulong GlobalEnable = 1 << 11, X2Apic = 1 << 10;
+			ulong apicBase = Cpu.ReadMsr(ApicBaseMsr) | GlobalEnable;
+			Cpu.WriteMsr(ApicBaseMsr, apicBase);
+			if ((apicBase & X2Apic) != 0)
+			{
+				Cpu.WriteMsr(SpuriousMsr, 0x1FF);
+				Cpu.WriteMsr(TaskPriorityMsr, 0);
+				return;
+			}
+			if (s_apic == null)
+			{
+				s_apic = (byte*)KernelSpace.AllocateVirtual(1);
+				KernelSpace.Map((ulong)s_apic, apicBase & 0xFFFFFF000, MemoryLayout.PageSize, PageFlags.Writable | PageFlags.NoExecute | PageFlags.CacheDisable | PageFlags.Global);
+			}
+			Volatile.Write(ref *(uint*)(s_apic + 0xF0), 0x1FF);
+			Volatile.Write(ref *(uint*)(s_apic + 0x80), 0);
+		}
+
 		// Starts every other processor the MADT listed, one at a time, each with its own tables and stack; a processor that doesn't report in within a second is given up on
 		public static void StartSecondaries()
 		{
+			ulong apicBase = Cpu.ReadMsr(0x1B);
+			EnableApic();
 			s_all[0].ApicId = (uint)(Cpu.CpuId(1).Ebx >> 24);
 			SpanWriter line = new SpanWriter(stackalloc char[160]);
 			line.Append("Ke: processor 0 is APIC id ");
 			line.Append((int)s_all[0].ApicId);
 			line.Append(", Hyper-V VP ");
 			line.Append((int)HyperV.VpIndex);
+			line.Append(", APIC base was 0x");
+			line.AppendHex(apicBase);
 			Log.WriteLine(ref line);
 
 			for (int i = 0; i < Acpi.ProcessorCount && Count < Maximum; i++)
@@ -146,6 +188,24 @@ namespace Alloy.Kernel.Ke
 				Count++;
 			}
 			s_starting = null;
+			line = new SpanWriter(stackalloc char[96]);
+			line.Append("Ke: ");
+			line.Append(Count);
+			line.Append(" processor(s) scheduling");
+			Log.WriteLine(ref line);
+		}
+
+		// Every processor but this one, as an IPI mask of VP indices (the APIC ids)
+		public static ulong OthersMask()
+		{
+			ulong mask = 0;
+			int me = Current.Index;
+			for (int i = 0; i < Count; i++)
+			{
+				if (i != me)
+					mask |= 1UL << (int)s_all[i].ApicId;
+			}
+			return mask;
 		}
 
 		// A started processor's whole life so far: its own gs, features, tables and syscall MSRs, then an idle thread with interrupts on
@@ -155,12 +215,16 @@ namespace Alloy.Kernel.Ke
 			KProcessor cpu = s_starting;
 			cpu.Install();
 			Program.EnableProcessorFeatures();
+			EnableApic();
 			Descriptors.Load(cpu.Gdt, cpu.Tss);
 			SystemCalls.Initialize();
+			HyperV.InitializeSynic();
 			cpu.Cr3 = Cpu.ReadCr3();
 
 			KThread idle = KThread.ForCurrent("idle");
 			idle.IsIdle = true;
+			idle.OnProcessor = 1;
+			idle.Processor = cpu.Index;
 			cpu.Idle = idle;
 			cpu.Running = idle;
 
@@ -174,6 +238,8 @@ namespace Alloy.Kernel.Ke
 			Log.WriteLine(ref line);
 			Volatile.Write(ref cpu._started, 1);
 
+			// From here the processor schedules like the boot one: its tick pulls threads from the shared ready queue
+			HyperV.ArmTimer(HyperV.TicksPerSecond / Scheduler.TickHz);
 			while (true)
 				PhxHalt();
 		}

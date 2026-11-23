@@ -158,6 +158,7 @@ namespace Alloy.Kernel.Ps
 					*entry = Leaf(*entry & AddressMask, flags, *entry & Private);
 					Cpu.InvalidatePage((void*)page);
 				}
+				Scheduler.FlushOthers(Root, false);
 			}
 			Unlock();
 			return old;
@@ -315,6 +316,7 @@ namespace Alloy.Kernel.Ps
 			Region region = Find(start);
 			if (region == null || region.Owner != owner || end > region.Base + region.Size || region.Kind == RegionKind.Mapped)
 				return false;
+			bool changed = false;
 			for (ulong page = start; page < end; page += MemoryLayout.PageSize)
 			{
 				ulong* entry = Entry(page, true);
@@ -324,6 +326,7 @@ namespace Alloy.Kernel.Ps
 				{
 					*entry = Leaf(*entry & AddressMask, flags, *entry & Private);
 					Cpu.InvalidatePage((void*)page);
+					changed = true;
 					continue;
 				}
 				ulong physical = PhysicalMemory.Allocate(1);
@@ -332,6 +335,8 @@ namespace Alloy.Kernel.Ps
 				*entry = Leaf(physical, flags, Private);
 				region.CommittedPages++;
 			}
+			if (changed)
+				Scheduler.FlushOthers(Root, false);
 			return true;
 		}
 
@@ -342,6 +347,7 @@ namespace Alloy.Kernel.Ps
 				return false;
 			for (ulong page = start; page < start + size; page += MemoryLayout.PageSize)
 				Unmap(region, page);
+			Scheduler.FlushOthers(Root, false);
 			PruneRange(Root, 4, start, start + size);
 			return true;
 		}
@@ -353,6 +359,7 @@ namespace Alloy.Kernel.Ps
 				return false;
 			for (ulong page = region.Base; page < region.Base + region.Size; page += MemoryLayout.PageSize)
 				Unmap(region, page);
+			Scheduler.FlushOthers(Root, false);
 			PruneRange(Root, 4, region.Base, region.Base + region.Size);
 			if (_regions == region)
 			{

@@ -7,7 +7,9 @@ using System.Threading;
 using Alloy.Abi;
 using Alloy.Arch.X64;
 using Alloy.Kernel.Arch;
+using Alloy.Kernel.Ke;
 using Alloy.Kernel.Mm;
+using Alloy.Text;
 
 namespace Alloy.Kernel.Platform
 {
@@ -33,6 +35,7 @@ namespace Alloy.Kernel.Platform
 		private const ulong CallPostMessage = 0x5C;
 		private const ulong CallSignalEvent = 0x5D;
 		private const ulong CallStartVirtualProcessor = 0x99;
+		private const ulong CallSendIpi = 0x0B;
 		private const ulong FastCall = 1UL << 16;
 		private const uint MsrVpIndex = 0x40000002;
 		private const uint MsrPat = 0x277;
@@ -58,8 +61,9 @@ namespace Alloy.Kernel.Platform
 		private static unsafe ReferenceTscPage* s_tsc;
 		private static unsafe void* s_hypercallPage;
 		private static ulong s_postPage;
-		private static unsafe byte* s_messages;
-		private static unsafe byte* s_events;
+
+		// The vector each SINT is unmasked onto, applied on every processor's SynIC (they are per virtual processor)
+		private static int[] s_sintVectors;
 
 		public static bool Present { get; private set; }
 
@@ -72,6 +76,7 @@ namespace Alloy.Kernel.Platform
 				Environment.FailFast("FAILFAST: Alloy needs Hyper-V (CPUID 0x40000000 is not \"Microsoft Hv\" / \"Hv#1\")");
 
 			Cpu.WriteMsr(MsrGuestOsId, GuestOsId);
+			s_sintVectors = new int[16];
 
 			// The hypervisor writes the hypercall code into this page; it must be executable, and the physical window is not
 			ulong hypercall = PhysicalMemory.Allocate(1);
@@ -104,38 +109,71 @@ namespace Alloy.Kernel.Platform
 		public static unsafe void StartTimer(ulong periodTicks, delegate*<InterruptFrame*, void> handler)
 		{
 			Interrupts.Register(TimerVector, handler);
+			ArmTimer(periodTicks);
+		}
+
+		// STIMER0 is per virtual processor: every processor arms its own, onto the one registered vector
+		public static void ArmTimer(ulong periodTicks)
+		{
 			Cpu.WriteMsr(MsrStimer0Count, periodTicks);
 			const ulong Enable = 1, Periodic = 1 << 1, AutoEnable = 1 << 3, DirectMode = 1 << 12;
 			Cpu.WriteMsr(MsrStimer0Config, Enable | Periodic | AutoEnable | ((ulong)TimerVector << 4) | DirectMode);
 		}
 
+		// HvCallSendSyntheticClusterIpi as a fast call: the vector, then a mask of VP indices; the status, 0 on success
+		public static void SendIpi(int vector, ulong mask)
+		{
+			ushort status = (ushort)Hypercall(CallSendIpi | FastCall, (ulong)vector, mask);
+			if (status != 0)
+			{
+				SpanWriter line = new SpanWriter(stackalloc char[96]);
+				line.Append("HyperV: HvCallSendSyntheticClusterIpi failed with status 0x");
+				line.AppendHex(status);
+				Log.WriteLine(ref line);
+				Environment.FailFast("FAILFAST: the hypervisor refused an IPI");
+			}
+		}
+
 		public static void EndOfInterrupt() => Cpu.WriteMsr(MsrEoi, 0);
 
-		// The synthetic interrupt controller: one 256-byte message slot and one 256-byte event flag block per SINT (TLFS 11)
+		// This processor's synthetic interrupt controller: one 256-byte message slot and one 256-byte event flag block per SINT (TLFS 11), and the SINTs already asked for
 		public static unsafe void InitializeSynic()
 		{
+			KProcessor cpu = KProcessor.Current;
+			if (s_postPage == 0)
+				s_postPage = PhysicalMemory.Allocate(1);
 			ulong events = PhysicalMemory.Allocate(1);
 			ulong messages = PhysicalMemory.Allocate(1);
-			s_postPage = PhysicalMemory.Allocate(1);
-			s_events = (byte*)BootInfo.ToVirtual(events);
-			s_messages = (byte*)BootInfo.ToVirtual(messages);
+			cpu.SynicEvents = (byte*)BootInfo.ToVirtual(events);
+			cpu.SynicMessages = (byte*)BootInfo.ToVirtual(messages);
 			Cpu.WriteMsr(MsrSiefp, events | 1);
 			Cpu.WriteMsr(MsrSimp, messages | 1);
 			Cpu.WriteMsr(MsrScontrol, Cpu.ReadMsr(MsrScontrol) | 1);
+			for (int sint = 0; sint < s_sintVectors.Length; sint++)
+			{
+				if (s_sintVectors[sint] != 0)
+					ApplySint(sint, s_sintVectors[sint]);
+			}
 		}
 
-		// Unmasks a SINT onto a vector; the handler ends with EndOfInterrupt since AutoEOI stays off
+		// Unmasks a SINT onto a vector, here and on every processor that comes up later; the handler ends with EndOfInterrupt since AutoEOI stays off
 		public static void EnableSint(int sint, int vector)
+		{
+			s_sintVectors[sint] = vector;
+			ApplySint(sint, vector);
+		}
+
+		private static void ApplySint(int sint, int vector)
 		{
 			const ulong Masked = 1 << 16, AutoEoi = 1 << 17;
 			uint msr = MsrSint0 + (uint)sint;
 			Cpu.WriteMsr(msr, (Cpu.ReadMsr(msr) & ~(Masked | AutoEoi | 0xFF)) | (uint)vector);
 		}
 
-		// A SINT's message slot: the type, then flags whose bit 0 says another message is queued, then the payload at 16
-		public static unsafe Span<byte> MessageSlot(int sint) => new Span<byte>(s_messages + sint * MessageSlotSize, MessageSlotSize);
+		// A SINT's message slot on this processor: the type, then flags whose bit 0 says another message is queued, then the payload at 16
+		public static unsafe Span<byte> MessageSlot(int sint) => new Span<byte>(KProcessor.Current.SynicMessages + sint * MessageSlotSize, MessageSlotSize);
 
-		public static unsafe Span<uint> EventFlags(int sint) => new Span<uint>(s_events + sint * EventFlagsSize, EventFlagsSize / 4);
+		public static unsafe Span<uint> EventFlags(int sint) => new Span<uint>(KProcessor.Current.SynicEvents + sint * EventFlagsSize, EventFlagsSize / 4);
 
 		// Frees the slot after reading it; the hypervisor then delivers the next queued message, if it flagged one
 		public static void CompleteMessage(int sint)
