@@ -52,7 +52,9 @@ namespace Alloy.Kernel.Diag
 		[DoesNotReturn]
 		public static unsafe void Fatal(InterruptFrame* frame, string reason)
 		{
+			Ke.Scheduler.FreezeOthers();
 			Report(frame, reason);
+			Ke.Scheduler.DumpProcessors();
 			Cpu.HaltForever();
 		}
 

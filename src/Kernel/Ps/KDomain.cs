@@ -35,6 +35,7 @@ namespace Alloy.Kernel.Ps
 		protected override void Close()
 		{
 			Scheduler.UseKernelTables();
+			Scheduler.FlushOthers(Space.Root, true);
 			Space.Destroy();
 			PhysicalMemory.Free(Space.Root, 1);
 		}
