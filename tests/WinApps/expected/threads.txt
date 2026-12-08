@@ -1,0 +1,7 @@
+wait 0
+thread 0: tls ok, exit code 0
+thread 1: tls ok, exit code 10
+thread 2: tls ok, exit code 20
+thread 3: tls ok, exit code 30
+interlocked 80000, guarded 80000, main thread value 5
+exit 0

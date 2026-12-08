@@ -1,0 +1,35 @@
+<Project DefaultTargets="Build">
+	<!-- winhost.exe: the Win32 layer (src\Win32) and the host's own files, freestanding C linked as the apps are. The kernel starts it in place of a Windows program, which it loads and runs.
+	     The layer's files are compiled with base.h forced in, which renames the functions the host replaces; the host's files and the layer's import table are compiled without it and see the host's -->
+	<Import Project="..\Msvc.targets" />
+
+	<PropertyGroup>
+		<AlloyRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)..\..'))</AlloyRoot>
+		<HostObj>$(AlloyRoot)build\obj\winhost\</HostObj>
+		<HostExe>$(AlloyRoot)build\bin\winhost.exe</HostExe>
+		<HostClFlags>/nologo /c /X /O2 /Oi /GS- /Gs2147483647 /Gy /Zl /W3 /WX /TC /I"$(MSBuildThisFileDirectory)..\Win32" /I"$(MSBuildThisFileDirectory)."</HostClFlags>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<LayerC Include="$(MSBuildThisFileDirectory)..\Win32\*.c" Exclude="$(MSBuildThisFileDirectory)..\Win32\imports.c" />
+		<HostC Include="$(MSBuildThisFileDirectory)*.c;$(MSBuildThisFileDirectory)..\Win32\imports.c" />
+		<HostHeader Include="$(MSBuildThisFileDirectory)*.h;$(MSBuildThisFileDirectory)..\Win32\*.h" />
+		<HostAsm Include="$(MSBuildThisFileDirectory)..\Win32\win32.asm">
+			<Options>/DRtlRestoreContext=PhxBaseRtlRestoreContext</Options>
+		</HostAsm>
+		<HostAsm Include="$(MSBuildThisFileDirectory)host.asm" />
+	</ItemGroup>
+
+	<Target Name="Build" DependsOnTargets="AlloyFindMsvc" Inputs="@(LayerC);@(HostC);@(HostHeader);@(HostAsm);$(MSBuildThisFileFullPath)" Outputs="$(HostExe)">
+		<RemoveDir Directories="$(HostObj)" />
+		<MakeDir Directories="$(HostObj)layer;$(HostObj)host;$(AlloyRoot)build\bin" />
+		<Exec Command="&quot;$(AlloyMsvcBin)cl.exe&quot; $(HostClFlags) /FI&quot;$(MSBuildThisFileDirectory)base.h&quot; /Fo&quot;$(HostObj)layer\\&quot; @(LayerC->'&quot;%(FullPath)&quot;', ' ')" />
+		<Exec Command="&quot;$(AlloyMsvcBin)cl.exe&quot; $(HostClFlags) /Fo&quot;$(HostObj)host\\&quot; @(HostC->'&quot;%(FullPath)&quot;', ' ')" />
+		<Exec Command="&quot;$(AlloyMsvcBin)ml64.exe&quot; -nologo -c -W3 %(HostAsm.Options) -Fo&quot;$(HostObj)host\%(HostAsm.Filename).asm.obj&quot; &quot;%(HostAsm.FullPath)&quot;" StandardOutputImportance="low" />
+		<ItemGroup>
+			<_HostObject Include="$(HostObj)layer\*.obj;$(HostObj)host\*.obj" />
+		</ItemGroup>
+		<!-- Based far above where Windows programs are linked to load (0x140000000 and 0x400000), since most executables cannot be moved -->
+		<Exec Command="&quot;$(AlloyMsvcBin)link.exe&quot; /NOLOGO /NODEFAULTLIB /ENTRY:PhxWin32Start /SUBSYSTEM:CONSOLE /BASE:0x7FF700000000 /STACK:0x100000,0x100000 /OPT:REF /INCREMENTAL:NO /IGNORE:4197 /OUT:&quot;$(HostExe)&quot; /MAP:&quot;$(HostObj)winhost.map&quot; /IMPLIB:&quot;$(HostObj)winhost.lib&quot; @(_HostObject->'&quot;%(FullPath)&quot;', ' ') &quot;$(AlloyMsvcLib)libcmt.lib&quot; &quot;$(AlloyMsvcLib)libvcruntime.lib&quot;" />
+	</Target>
+</Project>

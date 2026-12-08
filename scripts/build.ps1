@@ -23,6 +23,10 @@ if ($LASTEXITCODE -ne 0) { throw 'build: dotnet build failed' }
 dotnet publish (Join-Path $root 'src\Apps\Apps.slnf') -c $AppsConfiguration -nologo -v:minimal
 if ($LASTEXITCODE -ne 0) { throw 'build: dotnet publish of the apps failed' }
 
+# The Windows host (src\WinHost) is C on the Win32 layer, compiled and linked with the same MSVC tools; it lands in build\bin as winhost.exe
+dotnet msbuild (Join-Path $root 'src\WinHost\winhost.proj') -nologo -v:minimal
+if ($LASTEXITCODE -ne 0) { throw 'build: the Windows host failed' }
+
 # The EFI system partition holds what the loader loads: \EFI\BOOT\BOOTX64.EFI and \EFI\ALLOY\{kernel.exe, kernel.sym, cmdline.txt}
 Remove-Item $esp -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item $os -Recurse -Force -ErrorAction SilentlyContinue
@@ -40,6 +44,14 @@ if ($KernelArgs) { Set-Content -Path (Join-Path $alloyDir 'cmdline.txt') -Value 
 Copy-Item (Join-Path $root 'src\Root') $os -Recurse
 $osBin = New-Item -ItemType Directory -Force (Join-Path $os 'bin')
 Get-ChildItem $bin -Filter '*.exe' | Where-Object { $_.Name -ne 'kernel.exe' } | Copy-Item -Destination $osBin
+
+# The Windows test programs go on the disk when tests\WinApps\build.ps1 has made them; they are built for Windows and run here by the host
+$winApps = Join-Path $build 'winapps'
+if (Test-Path $winApps)
+{
+	$osWinApps = New-Item -ItemType Directory -Force (Join-Path $os 'winapps')
+	Get-ChildItem $winApps -File | Where-Object { $_.Extension -in '.exe', '.dll', '.txt' } | Copy-Item -Destination $osWinApps
+}
 
 # Typefaces come from the host's Windows fonts, local only like the game data; apps fall back to the 8x8 font when one is missing
 $fontDir = New-Item -ItemType Directory -Force (Join-Path $os 'fonts')

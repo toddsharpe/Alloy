@@ -1,0 +1,498 @@
+// Files and directories: Win32's calls over the kernel's, whose handles are the HANDLEs programs hold; C: is the Alloy volume's root
+#include "host.h"
+#include "crt.h"
+
+#define GENERIC_READ 0x80000000
+#define GENERIC_WRITE 0x40000000
+#define GENERIC_ALL 0x10000000
+#define FILE_READ_DATA 0x1
+#define FILE_WRITE_DATA 0x2
+#define FILE_APPEND_DATA 0x4
+#define CREATE_NEW 1
+#define CREATE_ALWAYS 2
+#define OPEN_EXISTING 3
+#define OPEN_ALWAYS 4
+#define TRUNCATE_EXISTING 5
+#define FILE_ATTRIBUTE_DIRECTORY 0x10
+#define FILE_ATTRIBUTE_ARCHIVE 0x20
+#define INVALID_FILE_ATTRIBUTES 0xFFFFFFFF
+#define INVALID_SET_FILE_POINTER 0xFFFFFFFF
+#define ERROR_FILE_NOT_FOUND 2
+#define ERROR_PATH_NOT_FOUND 3
+#define ERROR_ACCESS_DENIED 5
+#define ERROR_NO_MORE_FILES 18
+#define ERROR_FILE_EXISTS 80
+#define ERROR_ALREADY_EXISTS 183
+#define ERROR_NEGATIVE_SEEK 131
+#define PhxFindMagic 0x444E4946
+#define PhxFileTime 134116992000000000ull
+
+typedef struct
+{
+	DWORD dwFileAttributes;
+	FILETIME ftCreationTime;
+	FILETIME ftLastAccessTime;
+	FILETIME ftLastWriteTime;
+	DWORD nFileSizeHigh;
+	DWORD nFileSizeLow;
+	DWORD dwReserved0;
+	DWORD dwReserved1;
+	wchar_t cFileName[MAX_PATH];
+	wchar_t cAlternateFileName[14];
+} WIN32_FIND_DATAW;
+
+typedef struct
+{
+	DWORD dwFileAttributes;
+	FILETIME ftCreationTime;
+	FILETIME ftLastAccessTime;
+	FILETIME ftLastWriteTime;
+	DWORD nFileSizeHigh;
+	DWORD nFileSizeLow;
+} WIN32_FILE_ATTRIBUTE_DATA;
+
+// A FindFirstFile handle: the whole directory read at once, and the pattern its names are held against
+typedef struct
+{
+	DWORD Magic;
+	DWORD Next;
+	DWORD Count;
+	PhxDirectoryEntry* Entries;
+	wchar_t Pattern[MAX_PATH];
+} PhxFind;
+
+// The kernel keeps no file times yet: every file dates from the start of 2026
+static void PhxSetFileTimes(FILETIME* creation, FILETIME* access, FILETIME* write)
+{
+	FILETIME time = { (DWORD)PhxFileTime, (DWORD)(PhxFileTime >> 32) };
+	*creation = time;
+	*access = time;
+	*write = time;
+}
+
+// Whether a path names something, and what: a directory lists, a file opens
+static BOOL PhxStat(const char* path, int length, ULONG64* size, BOOL* directory)
+{
+	PhxDirectoryEntry entry;
+	PhxDirectoryListing listing = { (ULONG64)&entry, 1, 0 };
+	if (PhxSyscall3(PhxSysListDirectory, path, length, &listing) >= 0)
+	{
+		*size = 0;
+		*directory = TRUE;
+		return TRUE;
+	}
+	LONG64 file = PhxSyscall4(PhxSysOpenFile, path, length, PhxFileRead, PhxOpenExisting);
+	if (file <= 0)
+		return FALSE;
+	LONG64 fileSize = PhxSyscall1(PhxSysGetFileSize, file);
+	PhxSyscall1(PhxSysCloseHandle, file);
+	*size = fileSize < 0 ? 0 : (ULONG64)fileSize;
+	*directory = FALSE;
+	return TRUE;
+}
+
+PHXAPI HANDLE CreateFileW(const wchar_t* name, DWORD access, DWORD share, PVOID security, DWORD disposition, DWORD flags, HANDLE template)
+{
+	(void)share;
+	(void)security;
+	(void)flags;
+	(void)template;
+	char path[MAX_PATH];
+	int length = PhxPathToAlloy(name, path, sizeof(path));
+	if (length <= 0)
+	{
+		SetLastError(ERROR_PATH_NOT_FOUND);
+		return INVALID_HANDLE_VALUE;
+	}
+	ULONG64 size;
+	BOOL directory;
+	BOOL exists = PhxStat(path, length, &size, &directory);
+	if ((exists && directory) || (exists && disposition == CREATE_NEW) || (!exists && (disposition == OPEN_EXISTING || disposition == TRUNCATE_EXISTING)))
+	{
+		SetLastError(exists && directory ? ERROR_ACCESS_DENIED : exists ? ERROR_FILE_EXISTS : ERROR_FILE_NOT_FOUND);
+		return INVALID_HANDLE_VALUE;
+	}
+	ULONG64 kernelAccess = 0;
+	if ((access & (GENERIC_READ | GENERIC_ALL | FILE_READ_DATA)) != 0)
+		kernelAccess |= PhxFileRead;
+	if ((access & (GENERIC_WRITE | GENERIC_ALL | FILE_WRITE_DATA)) != 0)
+		kernelAccess |= PhxFileWrite;
+	else if ((access & FILE_APPEND_DATA) != 0)
+		kernelAccess |= PhxFileAppend;
+	ULONG64 create = disposition == OPEN_EXISTING ? PhxOpenExisting : disposition == OPEN_ALWAYS ? PhxOpenAlways : PhxCreateAlways;
+	if (create != PhxOpenExisting)
+		kernelAccess |= PhxFileWrite;
+	if (kernelAccess == 0)
+		kernelAccess = PhxFileRead;
+	LONG64 file = PhxSyscall4(PhxSysOpenFile, path, length, kernelAccess, create);
+	if (file <= 0)
+	{
+		SetLastError(exists ? ERROR_ACCESS_DENIED : ERROR_PATH_NOT_FOUND);
+		return INVALID_HANDLE_VALUE;
+	}
+	SetLastError(exists && (disposition == CREATE_ALWAYS || disposition == OPEN_ALWAYS) ? ERROR_ALREADY_EXISTS : ERROR_SUCCESS);
+	return (HANDLE)file;
+}
+
+PHXAPI HANDLE CreateFileA(const char* name, DWORD access, DWORD share, PVOID security, DWORD disposition, DWORD flags, HANDLE template)
+{
+	wchar_t* wide = PhxWideFromAnsi(name);
+	HANDLE file = CreateFileW(wide, access, share, security, disposition, flags, template);
+	free(wide);
+	return file;
+}
+
+PHXAPI BOOL SetFilePointerEx(HANDLE file, LONGLONG distance, LONGLONG* position, DWORD method)
+{
+	LONG64 result = PhxSyscall3(PhxSysSeekFile, file, distance, method);
+	if (result < 0)
+	{
+		SetLastError(result == -3 ? ERROR_INVALID_HANDLE : ERROR_NEGATIVE_SEEK);
+		return FALSE;
+	}
+	if (position != NULL)
+		*position = result;
+	return TRUE;
+}
+
+PHXAPI DWORD SetFilePointer(HANDLE file, LONG distance, LONG* distanceHigh, DWORD method)
+{
+	LONGLONG position;
+	LONGLONG full = distanceHigh != NULL ? (LONGLONG)(((ULONGLONG)(DWORD)*distanceHigh << 32) | (DWORD)distance) : distance;
+	if (!SetFilePointerEx(file, full, &position, method))
+		return INVALID_SET_FILE_POINTER;
+	if (distanceHigh != NULL)
+		*distanceHigh = (LONG)(position >> 32);
+	SetLastError(ERROR_SUCCESS);
+	return (DWORD)position;
+}
+
+PHXAPI BOOL GetFileSizeEx(HANDLE file, LONGLONG* size)
+{
+	LONG64 result = PhxSyscall1(PhxSysGetFileSize, file);
+	if (result < 0)
+	{
+		SetLastError(ERROR_INVALID_HANDLE);
+		return FALSE;
+	}
+	*size = result;
+	return TRUE;
+}
+
+PHXAPI DWORD GetFileSize(HANDLE file, DWORD* high)
+{
+	LONGLONG size;
+	if (!GetFileSizeEx(file, &size))
+		return 0xFFFFFFFF;
+	if (high != NULL)
+		*high = (DWORD)(size >> 32);
+	SetLastError(ERROR_SUCCESS);
+	return (DWORD)size;
+}
+
+// Every write reaches the volume's cache as it is made; there is nothing held back in the process to flush
+PHXAPI BOOL FlushFileBuffers(HANDLE file)
+{
+	(void)file;
+	return TRUE;
+}
+
+PHXAPI DWORD GetFileAttributesW(const wchar_t* name)
+{
+	char path[MAX_PATH];
+	ULONG64 size;
+	BOOL directory;
+	int length = PhxPathToAlloy(name, path, sizeof(path));
+	if (length <= 0 || !PhxStat(path, length, &size, &directory))
+	{
+		SetLastError(ERROR_FILE_NOT_FOUND);
+		return INVALID_FILE_ATTRIBUTES;
+	}
+	return directory ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_ARCHIVE;
+}
+
+PHXAPI DWORD GetFileAttributesA(const char* name)
+{
+	wchar_t* wide = PhxWideFromAnsi(name);
+	DWORD attributes = GetFileAttributesW(wide);
+	free(wide);
+	return attributes;
+}
+
+PHXAPI BOOL GetFileAttributesExW(const wchar_t* name, int level, WIN32_FILE_ATTRIBUTE_DATA* data)
+{
+	(void)level;
+	char path[MAX_PATH];
+	ULONG64 size;
+	BOOL directory;
+	int length = PhxPathToAlloy(name, path, sizeof(path));
+	if (length <= 0 || !PhxStat(path, length, &size, &directory))
+	{
+		SetLastError(ERROR_FILE_NOT_FOUND);
+		return FALSE;
+	}
+	data->dwFileAttributes = directory ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_ARCHIVE;
+	PhxSetFileTimes(&data->ftCreationTime, &data->ftLastAccessTime, &data->ftLastWriteTime);
+	data->nFileSizeHigh = (DWORD)(size >> 32);
+	data->nFileSizeLow = (DWORD)size;
+	return TRUE;
+}
+
+PHXAPI BOOL DeleteFileW(const wchar_t* name)
+{
+	char path[MAX_PATH];
+	int length = PhxPathToAlloy(name, path, sizeof(path));
+	if (length <= 0 || PhxSyscall2(PhxSysDeleteFile, path, length) != 0)
+	{
+		SetLastError(ERROR_FILE_NOT_FOUND);
+		return FALSE;
+	}
+	return TRUE;
+}
+
+PHXAPI BOOL DeleteFileA(const char* name)
+{
+	wchar_t* wide = PhxWideFromAnsi(name);
+	BOOL deleted = DeleteFileW(wide);
+	free(wide);
+	return deleted;
+}
+
+PHXAPI BOOL RemoveDirectoryW(const wchar_t* name)
+{
+	return DeleteFileW(name);
+}
+
+PHXAPI BOOL CreateDirectoryW(const wchar_t* name, PVOID security)
+{
+	(void)security;
+	char path[MAX_PATH];
+	ULONG64 size;
+	BOOL directory;
+	int length = PhxPathToAlloy(name, path, sizeof(path));
+	if (length > 0 && PhxStat(path, length, &size, &directory))
+	{
+		SetLastError(ERROR_ALREADY_EXISTS);
+		return FALSE;
+	}
+	if (length <= 0 || PhxSyscall2(PhxSysCreateDirectory, path, length) != 0)
+	{
+		SetLastError(ERROR_PATH_NOT_FOUND);
+		return FALSE;
+	}
+	return TRUE;
+}
+
+PHXAPI BOOL CreateDirectoryA(const char* name, PVOID security)
+{
+	wchar_t* wide = PhxWideFromAnsi(name);
+	BOOL created = CreateDirectoryW(wide, security);
+	free(wide);
+	return created;
+}
+
+PHXAPI BOOL MoveFileExW(const wchar_t* from, const wchar_t* to, DWORD flags)
+{
+	char fromPath[MAX_PATH];
+	char toPath[MAX_PATH];
+	int fromLength = PhxPathToAlloy(from, fromPath, sizeof(fromPath));
+	int toLength = PhxPathToAlloy(to, toPath, sizeof(toPath));
+	if (fromLength <= 0 || toLength <= 0)
+	{
+		SetLastError(ERROR_PATH_NOT_FOUND);
+		return FALSE;
+	}
+	if ((flags & 1) != 0)
+		PhxSyscall2(PhxSysDeleteFile, toPath, toLength);
+	if (PhxSyscall4(PhxSysMoveFile, fromPath, fromLength, toPath, toLength) != 0)
+	{
+		ULONG64 size;
+		BOOL directory;
+		SetLastError(PhxStat(toPath, toLength, &size, &directory) ? ERROR_ALREADY_EXISTS : ERROR_FILE_NOT_FOUND);
+		return FALSE;
+	}
+	return TRUE;
+}
+
+PHXAPI BOOL MoveFileW(const wchar_t* from, const wchar_t* to)
+{
+	return MoveFileExW(from, to, 0);
+}
+
+// DOS wildcards without regard to case: * is any run, ? any one character, and "*.*" every name as it always has been
+static BOOL PhxMatch(const wchar_t* pattern, const wchar_t* name)
+{
+	for (; *pattern != 0; pattern++, name++)
+	{
+		if (*pattern == '*')
+		{
+			while (pattern[1] == '*')
+				pattern++;
+			if (pattern[1] == 0 || (pattern[1] == '.' && pattern[2] == '*' && pattern[3] == 0))
+				return TRUE;
+			for (; *name != 0; name++)
+			{
+				if (PhxMatch(pattern + 1, name))
+					return TRUE;
+			}
+			return PhxMatch(pattern + 1, name);
+		}
+		if (*name == 0 || (*pattern != '?' && towlower(*pattern) != towlower(*name)))
+			return FALSE;
+	}
+	return *name == 0;
+}
+
+PHXAPI BOOL FindNextFileW(HANDLE handle, WIN32_FIND_DATAW* data)
+{
+	PhxFind* find = (PhxFind*)handle;
+	if (find == NULL || handle == INVALID_HANDLE_VALUE || find->Magic != PhxFindMagic)
+	{
+		SetLastError(ERROR_INVALID_HANDLE);
+		return FALSE;
+	}
+	while (find->Next < find->Count)
+	{
+		const PhxDirectoryEntry* entry = &find->Entries[find->Next++];
+		wchar_t name[MAX_PATH];
+		size_t length = 0;
+		for (; entry->Name[length] != 0 && length < MAX_PATH - 1; length++)
+			name[length] = (wchar_t)(BYTE)entry->Name[length];
+		name[length] = 0;
+		if (!PhxMatch(find->Pattern, name))
+			continue;
+		memset(data, 0, sizeof(WIN32_FIND_DATAW));
+		data->dwFileAttributes = entry->Directory != 0 ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_ARCHIVE;
+		PhxSetFileTimes(&data->ftCreationTime, &data->ftLastAccessTime, &data->ftLastWriteTime);
+		data->nFileSizeHigh = (DWORD)(entry->Size >> 32);
+		data->nFileSizeLow = (DWORD)entry->Size;
+		memcpy(data->cFileName, name, (length + 1) * sizeof(wchar_t));
+		return TRUE;
+	}
+	SetLastError(ERROR_NO_MORE_FILES);
+	return FALSE;
+}
+
+PHXAPI HANDLE FindFirstFileExW(const wchar_t* name, int level, WIN32_FIND_DATAW* data, int searchOp, PVOID filter, DWORD flags)
+{
+	(void)level;
+	(void)searchOp;
+	(void)filter;
+	(void)flags;
+	wchar_t full[MAX_PATH];
+	char path[MAX_PATH];
+	if (name == NULL || PhxFullPath(name, full, MAX_PATH) <= 0)
+	{
+		SetLastError(ERROR_PATH_NOT_FOUND);
+		return INVALID_HANDLE_VALUE;
+	}
+	wchar_t* slash = wcsrchr(full, '\\');
+	PhxFind* find = (PhxFind*)calloc(1, sizeof(PhxFind));
+	find->Magic = PhxFindMagic;
+	PhxWideCopy(find->Pattern, slash + 1, MAX_PATH);
+	slash[slash == full + 2 ? 1 : 0] = 0;
+	int length = PhxPathToAlloy(full, path, sizeof(path));
+	DWORD capacity = 64;
+	find->Entries = (PhxDirectoryEntry*)malloc(capacity * sizeof(PhxDirectoryEntry));
+	PhxDirectoryListing listing = { 0, 0, 0 };
+	for (;;)
+	{
+		listing.Entries = (ULONG64)(find->Entries + find->Count);
+		listing.Count = capacity - find->Count;
+		LONG64 read = PhxSyscall3(PhxSysListDirectory, path, length, &listing);
+		if (read < 0)
+		{
+			free(find->Entries);
+			free(find);
+			SetLastError(ERROR_PATH_NOT_FOUND);
+			return INVALID_HANDLE_VALUE;
+		}
+		find->Count += (DWORD)read;
+		if (find->Count < capacity)
+			break;
+		capacity *= 2;
+		find->Entries = (PhxDirectoryEntry*)realloc(find->Entries, capacity * sizeof(PhxDirectoryEntry));
+	}
+	if (!FindNextFileW(find, data))
+	{
+		free(find->Entries);
+		free(find);
+		SetLastError(ERROR_FILE_NOT_FOUND);
+		return INVALID_HANDLE_VALUE;
+	}
+	return find;
+}
+
+PHXAPI HANDLE FindFirstFileW(const wchar_t* name, WIN32_FIND_DATAW* data)
+{
+	return FindFirstFileExW(name, 0, data, 0, NULL, 0);
+}
+
+PHXAPI BOOL FindClose(HANDLE handle)
+{
+	PhxFind* find = (PhxFind*)handle;
+	if (find == NULL || handle == INVALID_HANDLE_VALUE || find->Magic != PhxFindMagic)
+	{
+		SetLastError(ERROR_INVALID_HANDLE);
+		return FALSE;
+	}
+	find->Magic = 0;
+	free(find->Entries);
+	free(find);
+	return TRUE;
+}
+
+// The length without the terminator when the path fits, the size needed with it when it doesn't
+PHXAPI DWORD GetFullPathNameW(const wchar_t* name, DWORD size, wchar_t* buffer, wchar_t** filePart)
+{
+	wchar_t full[MAX_PATH];
+	int length = name == NULL || name[0] == 0 ? -1 : PhxFullPath(name, full, MAX_PATH);
+	if (length <= 0)
+	{
+		SetLastError(ERROR_INVALID_PARAMETER);
+		return 0;
+	}
+	if ((DWORD)length >= size)
+		return (DWORD)length + 1;
+	memcpy(buffer, full, ((size_t)length + 1) * sizeof(wchar_t));
+	if (filePart != NULL)
+	{
+		wchar_t* slash = wcsrchr(buffer, '\\');
+		*filePart = slash != NULL && slash[1] != 0 ? slash + 1 : NULL;
+	}
+	return (DWORD)length;
+}
+
+PHXAPI DWORD GetCurrentDirectoryW(DWORD size, wchar_t* buffer)
+{
+	wchar_t directory[MAX_PATH];
+	int length = PhxCurrentDirectory(directory, MAX_PATH);
+	if (length < 0)
+		return 0;
+	if ((DWORD)length >= size)
+		return (DWORD)length + 1;
+	memcpy(buffer, directory, ((size_t)length + 1) * sizeof(wchar_t));
+	return (DWORD)length;
+}
+
+PHXAPI BOOL SetCurrentDirectoryW(const wchar_t* name)
+{
+	char path[MAX_PATH];
+	int length = PhxPathToAlloy(name, path, sizeof(path));
+	if (length <= 0 || PhxSyscall2(PhxSysSetCurrentDirectory, path, length) != 0)
+	{
+		SetLastError(ERROR_PATH_NOT_FOUND);
+		return FALSE;
+	}
+	return TRUE;
+}
+
+PHXAPI DWORD GetTempPathW(DWORD size, wchar_t* buffer)
+{
+	static const wchar_t path[] = L"C:\\tmp\\";
+	DWORD length = sizeof(path) / sizeof(wchar_t) - 1;
+	if (length >= size)
+		return length + 1;
+	memcpy(buffer, path, sizeof(path));
+	return length;
+}

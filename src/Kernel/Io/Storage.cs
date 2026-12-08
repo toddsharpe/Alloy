@@ -186,6 +186,21 @@ namespace Alloy.Kernel.Io
 			return listed;
 		}
 
+		// Reads only the headers, so a large Windows program is never read whole just to find out that it is one
+		public static bool IsWindowsProgram(ReadOnlySpan<char> path)
+		{
+			KFile file = Open(path, FileAccess.Read, FileCreate.OpenExisting);
+			if (file == null)
+				return false;
+			byte[] start = new byte[1024];
+			int read = Read(file, start);
+			bool windows = read > 0 && PeImage.IsWindowsProgram(start.AsSpan(0, read));
+			Heap.Free(start);
+			Close(file);
+			Heap.Free(file);
+			return windows;
+		}
+
 		// The whole of a file in an array the caller gives back to the heap; null if it's missing, empty or can't be read
 		public static byte[] LoadFile(ReadOnlySpan<char> path)
 		{

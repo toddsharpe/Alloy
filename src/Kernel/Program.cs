@@ -102,7 +102,7 @@ namespace Alloy.Kernel
 
 			if (HasArgument(info, "usertest"))
 				RunUserTest("bin/ktest.exe");
-			if (KProcess.Create("bin/init.exe", 0, "/") == null)
+			if (KProcess.Create(InitCommandLine(info, stackalloc char[256]), 0, "/") == null)
 				Environment.FailFast("FAILFAST: cannot start bin/init.exe from the Alloy partition");
 			while (true)
 				Scheduler.Sleep(1000);
@@ -241,6 +241,28 @@ namespace Alloy.Kernel
 			Cpu.WriteCr4(Cpu.ReadCr4() | Cr4OsXsave);
 			Cpu.WriteXcr0(s_avx ? Xcr0X87Sse | Xcr0Avx : Xcr0X87Sse);
 			Protect();
+		}
+
+		// boot_test's -KernelArgs run=<command line>, the last argument: init gets the command as its own arguments and runs it once the servers are up
+		private static unsafe ReadOnlySpan<char> InitCommandLine(BootInfo* info, Span<char> buffer)
+		{
+			SpanWriter line = new SpanWriter(buffer);
+			line.Append("bin/init.exe");
+			const string run = "run=";
+			ReadOnlySpan<byte> commandLine = info->CommandLine == 0 ? default : PhysicalMemory.Window(info->CommandLine, info->CommandLineSize);
+			for (int start = 0; start + run.Length <= commandLine.Length; start++)
+			{
+				int i = 0;
+				while (i < run.Length && commandLine[start + i] == run[i])
+					i++;
+				if (i != run.Length)
+					continue;
+				line.Append(' ');
+				for (int at = start + run.Length; at < commandLine.Length && commandLine[at] >= ' ' && line.Written.Length < buffer.Length - 1; at++)
+					line.Append((char)commandLine[at]);
+				break;
+			}
+			return line.Written;
 		}
 
 		private static unsafe bool HasArgument(BootInfo* info, string argument)

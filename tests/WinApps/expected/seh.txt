@@ -1,0 +1,12 @@
+filter: code C0000005, 2 parameters, first 1
+finally: abnormal 1
+except: access violation handled
+filter: code E0000001, 2 parameters, first 11
+except: raised, vectored saw 1
+except: outer handler took E0000002
+continued after a continuable exception
+finally during longjmp at depth 3
+longjmp returned 42
+except: divide by zero
+done
+exit 0
