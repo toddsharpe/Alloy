@@ -1,0 +1,4 @@
+apple
+mango
+pear
+exit 0

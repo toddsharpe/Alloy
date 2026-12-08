@@ -467,8 +467,14 @@ PHXAPI HANDLE FindFirstFileExW(const wchar_t* name, int level, WIN32_FIND_DATAW*
 	DWORD capacity = 64;
 	find->Entries = (PhxDirectoryEntry*)malloc(capacity * sizeof(PhxDirectoryEntry));
 	PhxDirectoryListing listing = { 0, 0, 0 };
+	// The kernel gives a directory a few names at a time and none when there are no more
 	for (;;)
 	{
+		if (find->Count == capacity)
+		{
+			capacity *= 2;
+			find->Entries = (PhxDirectoryEntry*)realloc(find->Entries, capacity * sizeof(PhxDirectoryEntry));
+		}
 		listing.Entries = (ULONG64)(find->Entries + find->Count);
 		listing.Count = capacity - find->Count;
 		LONG64 read = PhxSyscall3(PhxSysListDirectory, path, length, &listing);
@@ -479,11 +485,9 @@ PHXAPI HANDLE FindFirstFileExW(const wchar_t* name, int level, WIN32_FIND_DATAW*
 			SetLastError(ERROR_PATH_NOT_FOUND);
 			return INVALID_HANDLE_VALUE;
 		}
-		find->Count += (DWORD)read;
-		if (find->Count < capacity)
+		if (read == 0)
 			break;
-		capacity *= 2;
-		find->Entries = (PhxDirectoryEntry*)realloc(find->Entries, capacity * sizeof(PhxDirectoryEntry));
+		find->Count += (DWORD)read;
 	}
 	if (!FindNextFileW(find, data))
 	{

@@ -1,0 +1,25 @@
+interpreter 1
+from system
+system: 0 3 1
+The quick brown fox jumps over the lazy dog.
+The fox returns on line four.
+Foxes are not matched by a whole-word search for fox.
+piped: 0
+read [1:The quick brown fox jumps over the lazy dog.]
+popen read: 1 lines, closed 0
+apple
+mango
+pear
+popen write: closed 0
+popen exit: 9
+args: one two words [one "two words"]
+files: 3
+hello w0rld wor
+first is one
+sub got alpha and beta
+n=1
+n=2
+n=3
+total 58
+script: exit 5
+exit 0

@@ -336,11 +336,11 @@ PHXAPI intptr_t _cwait(int* status, intptr_t process, int action)
 	return process;
 }
 
-// The command processor is whatever COMSPEC names; Alloy ships none, so until a program is put there a command has nothing to run it
+// The command processor is whatever COMSPEC names, or failing that a cmd.exe found as any program is, which is the runtime's own order; Alloy ships none, so until one is put there a command has nothing to run it
 static BOOL PhxCommandProcessor(wchar_t* path)
 {
 	const wchar_t* named = _wgetenv(L"COMSPEC");
-	return named != NULL && PhxFindProgram(named, TRUE, path);
+	return (named != NULL && PhxFindProgram(named, FALSE, path)) || PhxFindProgram(L"cmd.exe", TRUE, path);
 }
 
 PHXAPI int _wsystem(const wchar_t* command)

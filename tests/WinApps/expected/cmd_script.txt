@@ -1,0 +1,10 @@
+args: one two words [one "two words"]
+files: 3
+hello w0rld wor
+first is one
+sub got alpha and beta
+n=1
+n=2
+n=3
+total 58
+exit 5

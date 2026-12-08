@@ -1284,7 +1284,7 @@ PHXAPI int _dup(int descriptor)
 	return result;
 }
 
-// Makes one descriptor mean what another does, closing what it meant before; for the standard three the process's standard handle changes with it, which is what a child started afterwards is given
+// Makes one descriptor mean what another does, closing what it meant before unless another of the standard three still means that handle; for the standard three the process's standard handle changes with it, which is what a child started afterwards is given
 PHXAPI int _dup2(int from, int to)
 {
 	HANDLE handle = PhxDescriptorHandle(from);
@@ -1310,7 +1310,8 @@ PHXAPI int _dup2(int from, int to)
 	LeaveCriticalSection(&s_tableLock);
 	if (to < 3)
 		SetStdHandle((DWORD)(-10 - to), copy);
-	if (previous != INVALID_HANDLE_VALUE && to >= 3)
+	BOOL shared = to < 3 && (previous == GetStdHandle(STD_INPUT_HANDLE) || previous == GetStdHandle(STD_OUTPUT_HANDLE) || previous == GetStdHandle(STD_ERROR_HANDLE));
+	if (previous != INVALID_HANDLE_VALUE && !shared)
 		CloseHandle(previous);
 	return 0;
 }

@@ -1,0 +1,8 @@
+.gitattributes
+.ignore
+fox.txt
+long.txt
+notes
+skipped.txt
+src
+exit 0

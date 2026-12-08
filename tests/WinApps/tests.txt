@@ -91,3 +91,23 @@ timeout_bad: timeout.exe /t
 timeout_help: timeout.exe /?
 hostname_set: hostname.exe -s
 hostname_help: hostname.exe /?
+# Windows' own command interpreter, copied like the tools above: commands of its own, programs it starts, pipes and redirection between them, and a script
+cmd_echo: cmd.exe /c echo hello from cmd
+cmd_type: cmd.exe /c type corpus\fox.txt
+cmd_set: cmd.exe /v:on /c "set ALLOY=shell&& echo !ALLOY!"
+cmd_if: cmd.exe /c "if exist corpus\fox.txt (echo there) else (echo not there)"
+cmd_for: cmd.exe /c "for %i in (one two three) do @echo item %i"
+cmd_math: cmd.exe /c "set /a 6*7+0x10"
+cmd_dir: cmd.exe /c dir /b /on corpus
+cmd_run: cmd.exe /c ".\hello_mt.exe && echo ran"
+cmd_pipe: cmd.exe /c "findstr.exe fox corpus\fox.txt | sort.exe /r"
+cmd_redirect: cmd.exe /c "echo written> cmdout.txt & type cmdout.txt & del cmdout.txt & if not exist cmdout.txt echo gone"
+cmd_or: cmd.exe /c "findstr.exe zebra corpus\fox.txt || echo none found"
+cmd_exit: cmd.exe /c exit 7
+cmd_missing: cmd.exe /c nosuchcommand
+cmd_script: cmd.exe /c data\script.cmd one "two words"
+cmd_files: cmd.exe /c data\files.cmd
+cmd_forf: cmd.exe /c "for /f "tokens=1* delims=:" %a in ('findstr.exe /n lazy corpus\fox.txt') do @echo line %a is %b"
+cmd_group: cmd.exe /c "(echo pear& echo apple& echo mango) | sort.exe"
+cmd_bare: cmd.exe /c data\called one two
+shell: shell.exe

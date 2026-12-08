@@ -23,6 +23,7 @@ $programs = @(
 	@("text.exe", "text.c user32.lib shlwapi.lib version.lib advapi32.lib", "/MD"),
 	@("res.exe", "res.c `"$objects\res.res`" user32.lib version.lib", "/MD"),
 	@("proc.exe", "proc.c", "/MD"),
+	@("shell.exe", "shell.c", "/MD"),
 	@("ports.exe", "ports.c ws2_32.lib", "/MD"),
 	@("seh.exe", "seh.c", "/MT"),
 	@("except.exe", "except.cpp", "/MT /EHsc"),
@@ -50,7 +51,7 @@ $lines += "copy /y `"$objects\aot\aot.exe`" `"$Output\aot.exe`" >nul"
 $lines += "for %%f in (msvcp140.dll vcruntime140.dll vcruntime140_1.dll) do copy /y `"%VCToolsRedistDir%x64\Microsoft.VC143.CRT\%%f`" `"$Output\%%f`" >nul || exit /b 1"
 # Some of Windows' own tools go along as this machine has them, built for msvcrt.dll like everything Windows ships, each with the language file its text is in: they are copied, never kept in the repository
 $lines += "if not exist `"$Output\en-US`" mkdir `"$Output\en-US`""
-$lines += "for %%f in (findstr.exe sort.exe where.exe choice.exe timeout.exe hostname.exe) do (copy /y `"%SystemRoot%\System32\%%f`" `"$Output\%%f`" >nul || exit /b 1) & if exist `"%SystemRoot%\System32\en-US\%%f.mui`" copy /y `"%SystemRoot%\System32\en-US\%%f.mui`" `"$Output\en-US\%%f.mui`" >nul"
+$lines += "for %%f in (findstr.exe sort.exe where.exe choice.exe timeout.exe hostname.exe cmd.exe) do (copy /y `"%SystemRoot%\System32\%%f`" `"$Output\%%f`" >nul || exit /b 1) & if exist `"%SystemRoot%\System32\en-US\%%f.mui`" copy /y `"%SystemRoot%\System32\en-US\%%f.mui`" `"$Output\en-US\%%f.mui`" >nul"
 # The files the programs search and read go beside them, the same tree on Windows and on the VM
 $lines += "robocopy `"$PSScriptRoot\corpus`" `"$Output\corpus`" /mir /njh /njs /ndl /nfl /np >nul & if errorlevel 8 exit /b 1"
 $lines += "robocopy `"$PSScriptRoot\data`" `"$Output\data`" /mir /njh /njs /ndl /nfl /np >nul & if errorlevel 8 exit /b 1"

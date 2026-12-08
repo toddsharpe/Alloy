@@ -1,0 +1,16 @@
+made 20
+        1 file(s) copied.
+file 7
+renamed
+old name gone
+        1 file(s) moved.
+moved.txt
+read file and 3
+in many
+back
+line file 1
+line appended
+removed
+called with from files
+called gave 4
+exit 0

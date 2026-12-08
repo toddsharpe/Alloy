@@ -1,0 +1,2 @@
+called with one two
+exit 4

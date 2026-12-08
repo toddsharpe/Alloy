@@ -1,0 +1,13 @@
+hello from hello_mt.exe
+-42    42|42   |00042 4000000000 ff FF 0xff 10 c text tru %
+-9000000000000000000 18000000000000000000 1234567890123 123456 000000001234ABCD
+3.141593 2.50     -1.500 1.234568e+04 0.0001 1e+20 100
+snprintf-7 (10)
+to stderr
+fputs
+puts
+!
+heap 139
+atexit 1
+atexit 2
+exit 7
