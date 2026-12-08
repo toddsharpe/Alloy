@@ -58,6 +58,9 @@ struct PhxStream
 	size_t Position;
 	BYTE Pushed[4];
 	int PushedCount;
+	char* SharedBase;
+	char* SharedNext;
+	int SharedCount;
 	CRITICAL_SECTION Lock;
 };
 
@@ -1205,4 +1208,18 @@ PHXAPI int _getmaxstdio(void)
 PHXAPI int _setmaxstdio(int maximum)
 {
 	return maximum <= PhxMaxStreams ? maximum : -1;
+}
+
+// The C++ library's file buffers ask to share a stream's buffer by its pointers. These three are a buffer that is always empty, so every read and write of theirs comes through the stream's own calls
+PHXAPI errno_t _get_stream_buffer_pointers(FILE* stream, char*** base, char*** next, int** count)
+{
+	if (stream == NULL)
+		return EINVAL;
+	if (base != NULL)
+		*base = &stream->SharedBase;
+	if (next != NULL)
+		*next = &stream->SharedNext;
+	if (count != NULL)
+		*count = &stream->SharedCount;
+	return 0;
 }

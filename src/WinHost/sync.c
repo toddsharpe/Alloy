@@ -18,9 +18,6 @@
 #define INIT_ONCE_CHECK_ONLY 1
 #define INIT_ONCE_INIT_FAILED 4
 
-BOOL PhxBaseCloseHandle(HANDLE handle);
-HANDLE PhxBaseCreateEventW(PVOID attributes, BOOL manualReset, BOOL initialState, const wchar_t* name);
-
 // One thread parked on an address; it lives on that thread's stack and is touched only under its bucket's lock
 typedef struct PhxParked
 {
@@ -449,6 +446,9 @@ static BOOL PhxClosingHandle(HANDLE handle)
 
 BOOL CloseHandle(HANDLE handle)
 {
+	BOOL result;
+	if (PhxCloseOpenFile(handle, &result))
+		return result;
 	return PhxClosingHandle(handle) ? PhxBaseCloseHandle(handle) : TRUE;
 }
 

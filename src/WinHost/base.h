@@ -23,6 +23,8 @@
 #define TerminateProcess PhxBaseTerminateProcess
 #define CreateThread PhxBaseCreateThread
 #define CloseHandle PhxBaseCloseHandle
+#define GetFileType PhxBaseGetFileType
+#define FormatMessageW PhxBaseFormatMessageW
 #define CreateEventW PhxBaseCreateEventW
 #define CreateEventExW PhxBaseCreateEventExW
 #define SleepConditionVariableCS PhxBaseSleepConditionVariableCS
@@ -34,6 +36,7 @@
 #define __stdio_common_vsprintf_s PhxBase__stdio_common_vsprintf_s
 #define __stdio_common_vsnprintf_s PhxBase__stdio_common_vsnprintf_s
 #define _cexit PhxBase_cexit
+#define _callnewh PhxBase_callnewh
 #define abort PhxBaseabort
 #define terminate PhxBaseterminate
 #define strtoul PhxBasestrtoul

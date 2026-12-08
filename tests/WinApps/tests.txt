@@ -2,8 +2,11 @@
 hello_mt.exe one "two words" three
 hello_md.exe one "two words" three
 crt.exe
+files.exe
 seh.exe
 except.exe
+except_md.exe
+cxx.exe
 threads.exe
 locks.exe
 usedll.exe

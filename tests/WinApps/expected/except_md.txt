@@ -1,0 +1,27 @@
+construct static
+construct thrower local
+destroy thrower local
+caught exception: runtime error
+construct thrower local
+destroy thrower local
+caught int: 42
+construct thrower local
+destroy thrower local
+caught object: derived
+construct thrower local
+destroy thrower local
+caught something else
+construct thrower local
+destroy thrower local
+rethrowing runtime error
+caught rethrown: runtime error
+construct thrower local
+destroy thrower local
+construct catch local
+destroy catch local
+caught translated: translated 42
+caught out_of_range
+apple=5 fig=3 pear=4 3.5 ff
+virtual: derived
+destroy static
+exit 0

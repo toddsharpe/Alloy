@@ -1,0 +1,29 @@
+streams: ****42 0xff 3.142 true 1.235e+04 1e-07
+left    |   right|-     17| 27
+12 3.5 word 31 [ rest of the line] true
+123456789012345 2.500000 -42 1e+03 255
+10 wide 7 1.5
+2026-02-15 13:07:09 Sunday February 046
+containers: 9 7 5 3 1 sum 25
+brown=1 jumps=1 quick=1 the=3 9
+11 2 true
+struct Square 4 true struct Circle 13 false ~Square ~Shape ~Shape
+exceptions: out_of_range invalid vector subscript
+class std::invalid_argument invalid stoi argument
+~Shape bad_cast Bad dynamic_cast!
+~Square ~Shape caught first failure 7, second failure <- first failure
+again first failure 0
+length_error string too long
+bad_alloc bad allocation
+threads: 0:10 1:11 2:12 3:13 | 40000 40000 1 10
+futures: 42 kept from another thread 3 | slept true timed out true after 2025 true
+files: created true false true false
+6 lines, total 55, last [last line without an end], size 41 7
+13 10 4 0 X 2
+a/ alpha.txt zeta.bin 30
+false 5 true false true 7 false
+true true copy.bin .bin copy cxx_tmp/a true
+true true false 6 false
+to cerr
+to clog
+exit 0
