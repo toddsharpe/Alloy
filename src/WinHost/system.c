@@ -6,6 +6,9 @@
 #define ERROR_FILE_NOT_FOUND 2
 #define ERROR_HANDLE_EOF 38
 #define ERROR_NOT_SUPPORTED 50
+#define ERROR_FILENAME_EXCED_RANGE 206
+#define ERROR_NO_MORE_FILES 18
+#define STATUS_PRIVILEGE_NOT_HELD ((NTSTATUS)0xC0000061)
 #define ERROR_PARTIAL_COPY 299
 #define ERROR_NO_NETWORK 1222
 #define ERROR_PRIVILEGE_NOT_HELD 1314
@@ -25,11 +28,17 @@
 
 typedef struct { HANDLE hProcess; HANDLE hThread; DWORD dwProcessId; DWORD dwThreadId; } PROCESS_INFORMATION;
 typedef struct { UNICODE_STRING RelativeName; HANDLE ContainingDirectory; PVOID CurDirRef; } RTL_RELATIVE_NAME_U;
+typedef struct { DWORD Size; DWORD Flags; BOOL* Cancel; PVOID Progress; PVOID Context; } PhxCopyParameters;
 
 PHXAPI BOOL CreateProcessW(const wchar_t* application, wchar_t* commandLine, PVOID processAttributes, PVOID threadAttributes, BOOL inheritHandles, DWORD flags, PVOID environment, const wchar_t* directory, STARTUPINFOW* startup, PROCESS_INFORMATION* information);
 PHXAPI BOOL MoveFileExW(const wchar_t* from, const wchar_t* to, DWORD flags);
 PHXAPI PVOID RtlGetCurrentPeb(void);
 PHXAPI DWORD GetFullPathNameW(const wchar_t* name, DWORD size, wchar_t* buffer, wchar_t** filePart);
+PHXAPI WORD SetThreadUILanguage(WORD language);
+PHXAPI BOOL CopyFileW(const wchar_t* from, const wchar_t* to, BOOL failIfExists);
+PHXAPI BOOL CreateDirectoryW(const wchar_t* name, PVOID security);
+PHXAPI BOOL IsTextUnicode(const void* buffer, int size, int* result);
+PHXAPI DWORD RtlNtStatusToDosError(NTSTATUS status);
 
 PHXAPI LONG CompareFileTime(const FILETIME* first, const FILETIME* second)
 {
@@ -615,4 +624,192 @@ PHXAPI LONG WldpGetLockdownPolicy(PVOID host, DWORD* state, DWORD flags)
 	if (state != NULL)
 		*state = 0;
 	return 0;
+}
+
+// Serial ports: there are none, so no handle is one
+PHXAPI BOOL GetCommState(HANDLE file, PVOID state)
+{
+	(void)file;
+	(void)state;
+	SetLastError(ERROR_INVALID_FUNCTION);
+	return FALSE;
+}
+
+PHXAPI BOOL SetCommState(HANDLE file, PVOID state)
+{
+	return GetCommState(file, state);
+}
+
+PHXAPI BOOL GetCommTimeouts(HANDLE file, PVOID timeouts)
+{
+	return GetCommState(file, timeouts);
+}
+
+PHXAPI BOOL SetCommTimeouts(HANDLE file, PVOID timeouts)
+{
+	return GetCommState(file, timeouts);
+}
+
+// The one volume is mounted at the root of its drive and nowhere else, and has a name of the kind Windows gives every volume
+PHXAPI BOOL GetVolumeNameForVolumeMountPointW(const wchar_t* point, wchar_t* name, DWORD size)
+{
+	static const wchar_t volume[] = L"\\\\?\\Volume{a110f00d-0000-4000-8000-000000000000}\\";
+	BOOL root = point != NULL && (point[0] == 'C' || point[0] == 'c') && point[1] == ':' && point[2] == '\\' && point[3] == 0;
+	if (!root || name == NULL || size < sizeof(volume) / sizeof(wchar_t))
+	{
+		SetLastError(!root ? ERROR_INVALID_PARAMETER : ERROR_FILENAME_EXCED_RANGE);
+		return FALSE;
+	}
+	memcpy(name, volume, sizeof(volume));
+	return TRUE;
+}
+
+PHXAPI BOOL DeleteVolumeMountPointW(const wchar_t* point)
+{
+	(void)point;
+	SetLastError(ERROR_ACCESS_DENIED);
+	return FALSE;
+}
+
+PHXAPI HANDLE FindFirstVolumeMountPointWStub(const wchar_t* root, wchar_t* point, DWORD size)
+{
+	(void)root;
+	(void)point;
+	(void)size;
+	SetLastError(ERROR_NO_MORE_FILES);
+	return INVALID_HANDLE_VALUE;
+}
+
+PHXAPI BOOL FindNextVolumeMountPointWStub(HANDLE find, wchar_t* point, DWORD size)
+{
+	(void)find;
+	(void)point;
+	(void)size;
+	SetLastError(ERROR_NO_MORE_FILES);
+	return FALSE;
+}
+
+PHXAPI BOOL FindVolumeMountPointCloseStub(HANDLE find)
+{
+	(void)find;
+	return TRUE;
+}
+
+PHXAPI WORD SetThreadUILanguageStub(WORD language)
+{
+	return SetThreadUILanguage(language);
+}
+
+// The newer copy call is the older one with its options in a structure; the only one acted on is failing when the target exists
+PHXAPI LONG CopyFile2(const wchar_t* from, const wchar_t* to, const PhxCopyParameters* parameters)
+{
+	if (CopyFileW(from, to, parameters != NULL && (parameters->Flags & 1) != 0))
+		return 0;
+	DWORD error = GetLastError();
+	return (LONG)(0x80070000 | (error & 0xFFFF));
+}
+
+PHXAPI BOOL CreateDirectoryExW(const wchar_t* template, const wchar_t* name, PVOID security)
+{
+	(void)template;
+	return CreateDirectoryW(name, security);
+}
+
+// Privileges belong to tokens, of which there are none: nothing is held and nothing can be taken up
+PHXAPI NTSTATUS NtAdjustPrivilegesToken(HANDLE token, BOOLEAN disableAll, PVOID state, ULONG length, PVOID previous, ULONG* returned)
+{
+	(void)token;
+	(void)disableAll;
+	(void)state;
+	(void)length;
+	(void)previous;
+	(void)returned;
+	return STATUS_INVALID_HANDLE;
+}
+
+PHXAPI NTSTATUS RtlAdjustPrivilege(ULONG privilege, BOOLEAN enable, BOOLEAN thread, BOOLEAN* was)
+{
+	(void)privilege;
+	(void)enable;
+	(void)thread;
+	if (was != NULL)
+		*was = FALSE;
+	return STATUS_PRIVILEGE_NOT_HELD;
+}
+
+PHXAPI NTSTATUS NtQuerySecurityObject(HANDLE object, ULONG information, PVOID descriptor, ULONG length, ULONG* needed)
+{
+	(void)object;
+	(void)information;
+	(void)descriptor;
+	(void)length;
+	if (needed != NULL)
+		*needed = 0;
+	return STATUS_NOT_SUPPORTED;
+}
+
+PHXAPI NTSTATUS RtlCreateSystemVolumeInformationFolder(const UNICODE_STRING* volume)
+{
+	(void)volume;
+	return STATUS_NOT_SUPPORTED;
+}
+
+PHXAPI BOOLEAN RtlIsTextUnicode(const void* buffer, ULONG size, ULONG* result)
+{
+	return (BOOLEAN)IsTextUnicode(buffer, (int)size, (int*)result);
+}
+
+PHXAPI void RtlSetLastWin32ErrorAndNtStatusFromNtStatus(NTSTATUS status)
+{
+	SetLastError(RtlNtStatusToDosError(status));
+}
+
+PHXAPI SIZE_T RtlSizeHeap(HANDLE heap, ULONG flags, const void* block)
+{
+	return HeapSize(heap, flags, block);
+}
+
+// Windows' tools count how they are used for its makers; nobody is counting here
+PHXAPI HANDLE WinSqmStartSession(const void* session, DWORD id, DWORD flags)
+{
+	(void)session;
+	(void)id;
+	(void)flags;
+	return NULL;
+}
+
+PHXAPI NTSTATUS WinSqmEndSession(HANDLE session)
+{
+	(void)session;
+	return 0;
+}
+
+PHXAPI void WinSqmSetDWORD(HANDLE session, DWORD id, DWORD value)
+{
+	(void)session;
+	(void)id;
+	(void)value;
+}
+
+PHXAPI void WinSqmSetDWORD64(HANDLE session, DWORD id, ULONGLONG value)
+{
+	(void)session;
+	(void)id;
+	(void)value;
+}
+
+PHXAPI void WinSqmSetString(HANDLE session, DWORD id, const wchar_t* value)
+{
+	(void)session;
+	(void)id;
+	(void)value;
+}
+
+PHXAPI void WinSqmAddToStreamEx(HANDLE session, DWORD id, DWORD count, PVOID entries, DWORD flags)
+{
+	(void)session;
+	(void)id;
+	(void)count;
+	(void)entries;
+	(void)flags;
 }

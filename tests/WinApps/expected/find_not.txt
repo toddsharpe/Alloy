@@ -1,0 +1,4 @@
+
+---------- CORPUS\FOX.TXT
+A second line without the animal.
+exit 0

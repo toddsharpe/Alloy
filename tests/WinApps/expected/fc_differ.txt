@@ -1,0 +1,23 @@
+Comparing files DATA\tidy.sh and DATA\MESSY.SH
+***** DATA\tidy.sh
+    1:  #!/bin/sh
+    2:  # Already the way shfmt writes it
+    3:  if [ -f "$1" ]; then
+    4:          cat "$1"
+    5:  fi
+***** DATA\MESSY.SH
+    1:  #!/bin/sh
+    2:  if [ "$1" = "x" ];then
+    3:  echo  "yes"
+    4:  else
+    5:    echo no
+    6:  fi
+*****
+
+***** DATA\tidy.sh
+***** DATA\MESSY.SH
+    7:  for f in a b c;do echo $f;done
+    8:  foo(){ echo hi; }
+*****
+
+exit 1

@@ -1,0 +1,7 @@
+
+---------- CORPUS\FOX.TXT
+A second line without the animal.
+The fox returns on line four.
+
+---------- CORPUS\SKIPPED.TXT
+exit 0

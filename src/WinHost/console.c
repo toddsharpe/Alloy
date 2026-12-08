@@ -38,6 +38,14 @@ PHX_NO_CONSOLE(FillConsoleOutputAttribute, (HANDLE console, WORD attribute, DWOR
 PHX_NO_CONSOLE(ScrollConsoleScreenBufferW, (HANDLE console, const void* scroll, const void* clip, DWORD origin, const void* fill))
 PHX_NO_CONSOLE(SetConsoleScreenBufferSize, (HANDLE console, DWORD size))
 PHX_NO_CONSOLE(SetConsoleWindowInfo, (HANDLE console, BOOL absolute, const void* window))
+
+// A size of nothing is how this one says it failed
+PHXAPI DWORD GetLargestConsoleWindowSize(HANDLE console)
+{
+	(void)console;
+	SetLastError(ERROR_INVALID_HANDLE);
+	return 0;
+}
 PHX_NO_CONSOLE(GetNumberOfConsoleInputEvents, (HANDLE console, DWORD* count))
 PHX_NO_CONSOLE(ReadConsoleInputW, (HANDLE console, PVOID records, DWORD length, DWORD* read))
 PHX_NO_CONSOLE(ReadConsoleInputA, (HANDLE console, PVOID records, DWORD length, DWORD* read))

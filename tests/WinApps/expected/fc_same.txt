@@ -1,0 +1,4 @@
+Comparing files CORPUS\fox.txt and CORPUS\FOX.TXT
+FC: no differences encountered
+
+exit 0

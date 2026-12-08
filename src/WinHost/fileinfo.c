@@ -20,7 +20,7 @@
 #define PhxCopyBuffer 0x10000
 
 enum { PhxFileBasicInfo = 0, PhxFileStandardInfo = 1, PhxFileNameInfo = 2, PhxFileRenameInfo = 3, PhxFileDispositionInfo = 4, PhxFileAttributeTagInfo = 9, PhxFileIdBothDirectoryInfo = 10, PhxFileIdBothDirectoryRestartInfo = 11, PhxFileFullDirectoryInfo = 14, PhxFileFullDirectoryRestartInfo = 15, PhxFileIdInfo = 18, PhxFileDispositionInfoEx = 21 };
-enum { PhxListDot, PhxListDotDot, PhxListEntry, PhxListEnd };
+enum { PhxListEntry, PhxListEnd };
 
 HANDLE CreateFileW(const wchar_t* name, DWORD access, DWORD share, PVOID security, DWORD disposition, DWORD flags, HANDLE template);
 BOOL DeleteFileW(const wchar_t* name);
@@ -275,14 +275,6 @@ PHXAPI BOOL GetFileInformationByHandle(HANDLE handle, BY_HANDLE_FILE_INFORMATION
 	return TRUE;
 }
 
-static void PhxSetDotEntry(WIN32_FIND_DATAW* entry, const wchar_t* name)
-{
-	memset(entry, 0, sizeof(WIN32_FIND_DATAW));
-	entry->dwFileAttributes = FILE_ATTRIBUTE_DIRECTORY;
-	PhxSetFileTimes(&entry->ftCreationTime, &entry->ftLastAccessTime, &entry->ftLastWriteTime);
-	PhxWideCopy(entry->cFileName, name, MAX_PATH);
-}
-
 static void PhxStartSearch(PhxListing* listing, const wchar_t* path)
 {
 	wchar_t pattern[MAX_PATH + 2];
@@ -296,22 +288,11 @@ static void PhxStartSearch(PhxListing* listing, const wchar_t* path)
 	listing->Stage = listing->Find != INVALID_HANDLE_VALUE ? PhxListEntry : PhxListEnd;
 }
 
-// Puts the entry after the current one in the listing: "." and ".." come first, as every directory but a root has them on Windows, then what a search of the directory finds
-static void PhxAdvanceListing(PhxListing* listing, const wchar_t* path)
+// Puts the entry after the current one in the listing, which is a search of the directory for everything: "." and ".." first where the directory is not a root
+static void PhxAdvanceListing(PhxListing* listing)
 {
-	if (listing->Stage == PhxListDot)
-	{
-		PhxSetDotEntry(&listing->Entry, L"..");
-		listing->Stage = PhxListDotDot;
-	}
-	else if (listing->Stage == PhxListDotDot)
-	{
-		PhxStartSearch(listing, path);
-	}
-	else if (listing->Stage == PhxListEntry && !FindNextFileW(listing->Find, &listing->Entry))
-	{
+	if (listing->Stage == PhxListEntry && !FindNextFileW(listing->Find, &listing->Entry))
 		listing->Stage = PhxListEnd;
-	}
 }
 
 // A directory read through its handle, which is how Go lists one: each call fills the buffer with as many entries as fit, chained by offsets, and the handle keeps its place until a restart class or its close. The two layouts share their first 68 bytes; the one with ids has a short name and the id before the name
@@ -346,10 +327,7 @@ static BOOL PhxListDirectory(HANDLE handle, int kind, BYTE* buffer, DWORD size)
 		listing = (PhxListing*)calloc(1, sizeof(PhxListing));
 		listing->Find = INVALID_HANDLE_VALUE;
 		file->Listing = listing;
-		if (wcslen(file->Path) > 3)
-			PhxSetDotEntry(&listing->Entry, L".");
-		else
-			PhxStartSearch(listing, file->Path);
+		PhxStartSearch(listing, file->Path);
 	}
 	while (listing->Stage != PhxListEnd)
 	{
@@ -387,7 +365,7 @@ static BOOL PhxListDirectory(HANDLE handle, int kind, BYTE* buffer, DWORD size)
 		}
 		previous = at;
 		used += length;
-		PhxAdvanceListing(listing, file->Path);
+		PhxAdvanceListing(listing);
 	}
 	if (used == 0)
 		error = listing->Stage == PhxListEnd ? ERROR_NO_MORE_FILES : ERROR_BAD_LENGTH;
