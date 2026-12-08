@@ -227,8 +227,13 @@ namespace Alloy.Kernel.Arch
 					return file == null ? Error(SyscallError.NotFound) : process.Handles.Add(file);
 				}
 
+				case Syscall.OpenNull:
+					return process.Handles.Add(new KNull());
+
 				case Syscall.WriteFile:
 				{
+					if (process.Handles.Get(frame->A0) is KNull)
+						return (long)Math.Min(frame->A2, int.MaxValue);
 					if (process.Handles.Get(frame->A0) is KPipeEnd writer && writer.Writes)
 						return WritePipe(writer, frame->A1, frame->A2);
 					if (process.Handles.Get(frame->A0) is KFile file)
@@ -310,6 +315,8 @@ namespace Alloy.Kernel.Arch
 
 				case Syscall.ReadFile:
 				{
+					if (process.Handles.Get(frame->A0) is KNull)
+						return 0;
 					if (process.Handles.Get(frame->A0) is KPipeEnd pipeEnd && !pipeEnd.Writes)
 						return ReadPipe(pipeEnd, frame->A1, frame->A2);
 					if (process.Handles.Get(frame->A0) is KFile file)
@@ -318,9 +325,13 @@ namespace Alloy.Kernel.Arch
 				}
 
 				case Syscall.SeekFile:
+					if (process.Handles.Get(frame->A0) is KNull)
+						return Math.Max((long)frame->A1, 0);
 					return process.Handles.Get(frame->A0) is KFile seekable ? seekable.Seek((long)frame->A1, (SeekOrigin)frame->A2) : Error(SyscallError.InvalidHandle);
 
 				case Syscall.GetFileSize:
+					if (process.Handles.Get(frame->A0) is KNull)
+						return 0;
 					return process.Handles.Get(frame->A0) is KFile sized ? sized.Size : Error(SyscallError.InvalidHandle);
 
 				case Syscall.CloseHandle:

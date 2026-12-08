@@ -146,3 +146,5 @@ reg_script: cmd.exe /c data\reg.cmd
 handles.exe
 # The console's names as the file calls see them, and the handlers a program sets for what its console tells it
 devices.exe
+# The null device from a script: output and errors sent to it, a program reading its end, a file copied from it, and nothing by its name left behind
+cmd_nul: cmd.exe /c data\devnull.cmd

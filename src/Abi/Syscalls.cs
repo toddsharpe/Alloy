@@ -50,6 +50,7 @@ namespace Alloy.Abi
 		ListDirectory = 0x40A,
 		GetCurrentDirectory = 0x40B,
 		SetCurrentDirectory = 0x40C,
+		OpenNull = 0x40D,
 
 		CloseHandle = 0x500,
 		DuplicateHandle = 0x501,

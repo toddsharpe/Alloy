@@ -213,7 +213,7 @@ DWORD SleepEx(DWORD milliseconds, BOOL alertable)
 // A wait on the console for something typed is a wait on the pipe from the terminal, unless a line already read from it is still held here
 DWORD WaitForSingleObject(HANDLE handle, DWORD milliseconds)
 {
-	if (PhxConsoleKind(handle) == PhxConsoleInput && PhxConsoleInputHeld())
+	if (PhxDeviceKind(handle) == PhxConsoleInput && PhxConsoleInputHeld())
 		return WAIT_OBJECT_0;
 	return PhxBaseWaitForSingleObject(handle, milliseconds);
 }
@@ -227,7 +227,7 @@ DWORD WaitForMultipleObjectsEx(DWORD count, const HANDLE* handles, BOOL waitAll,
 {
 	for (DWORD i = 0; i < count && !waitAll; i++)
 	{
-		if (PhxConsoleKind(handles[i]) == PhxConsoleInput && PhxConsoleInputHeld())
+		if (PhxDeviceKind(handles[i]) == PhxConsoleInput && PhxConsoleInputHeld())
 			return WAIT_OBJECT_0 + i;
 	}
 	if (!alertable || waitAll || count == 0 || count >= 16)
@@ -262,7 +262,7 @@ static DWORD PhxReadNow(HANDLE file, void* buffer, DWORD count, DWORD* moved)
 	*moved = 0;
 	if (file == PhxLogHandle)
 		return ERROR_SUCCESS;
-	if (PhxConsoleKind(file) == PhxConsoleInput)
+	if (PhxDeviceKind(file) == PhxConsoleInput)
 		return PhxConsoleRead(buffer, count, moved, TRUE);
 	if (file == NULL || file == INVALID_HANDLE_VALUE || file == PhxCurrentThreadHandle || file == PhxCurrentProcessHandle)
 		return ERROR_INVALID_HANDLE;
@@ -284,7 +284,7 @@ static DWORD PhxWriteNow(HANDLE file, const void* buffer, DWORD count, DWORD* mo
 		*moved = count;
 		return ERROR_SUCCESS;
 	}
-	if (PhxConsoleKind(file) == PhxConsoleOutput)
+	if (PhxDeviceKind(file) == PhxConsoleOutput)
 		return PhxConsoleWrite(buffer, count, moved);
 	if (file == NULL || file == INVALID_HANDLE_VALUE || file == PhxCurrentThreadHandle || file == PhxCurrentProcessHandle)
 		return ERROR_INVALID_HANDLE;

@@ -9,6 +9,14 @@ full path of nowhere\con: a file's
 full path of con.txt: a file's
 full path of console: a file's
 full path of corpus\fox.txt: a file's
+full path of nul: 7 \\.\nul, name (none)
+full path of NUL: 7 \\.\NUL, name (none)
+full path of Nul:: 7 \\.\Nul, name (none)
+full path of \\.\nul: 7 \\.\nul, name nul
+full path of corpus\nul: 7 \\.\nul, name (none)
+full path of nowhere\nul: 7 \\.\nul, name (none)
+full path of nul.txt: a file's
+full path of null: a file's
 attributes of con: 20
   asked for with its size: none, 87
 attributes of CONIN$: 20
@@ -17,10 +25,47 @@ attributes of conout$: 20
   asked for with its size: none, 1
 attributes of console: none, 2
   asked for with its size: none, 2
+attributes of nul: 20
+  asked for with its size: none, 87
+attributes of corpus\nul: 20
+  asked for with its size: none, 87
+attributes of nowhere\nul: none, 3
+  asked for with its size: none, 3
 search for con: con, attributes 20, size 0, another 0 18
 search for CON: CON, attributes 20, size 0, another 0 18
 search for conin$: conin$, attributes 20, size 0, another 0 18
 search for console: none, 2
+search for nul: nul, attributes 20, size 0, another 0 18
+search for corpus\nul: nul, attributes 20, size 0, another 0 18
+nul opened: yes
+its type: 2
+written: 1 7
+read: 1 0 untouched
+size: 0 0
+size as a large number: 1 0
+moved to 5: 5 0
+flushed: 0 1
+asked about: 0 1
+ended here: 0 1
+a console's mode: 0 6
+closed: 1
+NUL made anew: opened, 0, type 2
+nul made only if new: opened, 0, type 2
+nul emptied: not opened, 1
+nul: with a colon: opened, 0, type 2
+\\.\NUL as a device: opened, 0, type 2
+corpus\nul in a directory: opened, 0, type 2
+nowhere\nul in no directory: not opened, 3
+nul.txt with an extension: not opened, 2
+fopen to write: yes
+  a terminal to the runtime: 1
+  printed: 14
+  closed: 0
+fopen to read: yes
+  first character: -1
+  at its end: 1
+deleted: 0 5
+child with nul for its streams ended with 7
 set: 1
 set again: 1
 taken away: 1

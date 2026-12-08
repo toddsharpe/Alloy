@@ -1,0 +1,16 @@
+shown
+after the error
+typed nothing
+empty.txt holds 0 bytes
+nul is there
+and in a directory
+but not in a missing directory
+sorted nothing
+found quietly
+missed quietly
+no answer
+to stderr
+hello ended with 7
+piped quietly
+done
+exit 0

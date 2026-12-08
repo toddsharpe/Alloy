@@ -294,22 +294,31 @@ void PhxPortHandleClosing(HANDLE handle);
 void PhxInitializeSnapshots(void);
 BOOL PhxChildProgram(HANDLE process, wchar_t* program);
 
-// The console (console.c): the two ends a handle may be, the keys and the screen
+// The devices a handle may be (console.c): an end of the console, the keys or the screen, or the null device
 #define PhxConsoleInput 1
 #define PhxConsoleOutput 2
+#define PhxNullDevice 3
+// What a child is told of a stream that is the kernel log, which is no handle the kernel can pass: left untold, its errors would follow its output wherever that was sent
+#define PhxLogStream 4
+// The devices a file name may be: the console by its three names, and the null device
+#define PhxNameCon 1
+#define PhxNameConIn 2
+#define PhxNameConOut 3
+#define PhxNameNul 4
 void PhxInitializeConsole(void);
 void PhxAttachConsole(const BYTE* streams, SHORT columns, SHORT rows, SHORT cursorX, SHORT cursorY);
 void PhxDescribeConsole(const HANDLE* streams, PhxStartBlock* block);
-int PhxConsoleKind(HANDLE handle);
-void PhxConsoleHandleClosing(HANDLE handle);
-void PhxConsoleDuplicated(HANDLE source, HANDLE duplicate);
+int PhxDeviceKind(HANDLE handle);
+void PhxDeviceHandleClosing(HANDLE handle);
+void PhxDeviceDuplicated(HANDLE source, HANDLE duplicate);
 DWORD PhxConsoleRead(void* buffer, DWORD count, DWORD* moved, BOOL asFile);
 DWORD PhxConsoleWrite(const void* buffer, DWORD count, DWORD* moved);
 int PhxConsoleKey(void);
 BOOL PhxConsoleKeyWaiting(void);
 BOOL PhxConsoleInputHeld(void);
-int PhxConsoleName(const wchar_t* name);
-HANDLE PhxOpenConsoleDevice(const wchar_t* name, DWORD access);
+int PhxDeviceName(const wchar_t* name);
+HANDLE PhxOpenDevice(const wchar_t* name, DWORD access, DWORD disposition);
+BOOL PhxDeviceDirectory(const wchar_t* name);
 BOOL PhxBaseWriteConsoleW(HANDLE console, const void* buffer, DWORD count, DWORD* written, PVOID reserved);
 void PhxInitializeRegistry(void);
 void PhxSnapshotHandleClosing(HANDLE handle);
@@ -361,6 +370,7 @@ ULONG64 PhxDueFromFileTime(LONGLONG due);
 #define PhxSysListDirectory 0x40A
 #define PhxSysGetCurrentDirectory 0x40B
 #define PhxSysSetCurrentDirectory 0x40C
+#define PhxSysOpenNull 0x40D
 
 #define PhxFileRead 1
 #define PhxFileWrite 2
