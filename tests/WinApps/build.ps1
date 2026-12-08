@@ -22,6 +22,7 @@ $programs = @(
 	@("except.exe", "except.cpp", "/MT /EHsc"),
 	@("except_md.exe", "except.cpp", "/MD /EHsc"),
 	@("threads.exe", "threads.c", "/MT"),
+	@("locks.exe", "locks.c synchronization.lib", "/MD"),
 	@("plugin.dll", "plugin.c user32.lib", "/MT /LD"),
 	@("usedll.exe", "usedll.c `"$Output\plugin.lib`"", "/MT")
 )
@@ -31,6 +32,9 @@ foreach ($program in $programs)
 {
 	$lines += "cl /nologo /W3 /O2 $($program[2]) /Fo`"$objects\\`" /Fe`"$Output\$($program[0])`" $($program[1]) >`"$objects\$($program[0]).log`" 2>&1 || (type `"$objects\$($program[0]).log`" & exit /b 1)"
 }
+# A stock .NET program published with NativeAOT, linked by the same tools since the publish runs in their environment
+$lines += "dotnet publish aot\aot.csproj -c Release -p:IlcUseEnvironmentalTools=true -o `"$objects\aot`" --nologo -v:quiet >`"$objects\aot.log`" 2>&1 || (type `"$objects\aot.log`" & exit /b 1)"
+$lines += "copy /y `"$objects\aot\aot.exe`" `"$Output\aot.exe`" >nul"
 $batch = Join-Path $objects "build.cmd"
 Set-Content -Path $batch -Value $lines -Encoding ascii
 & cmd.exe /c $batch

@@ -17,8 +17,8 @@ namespace Alloy.Kernel.Ke
 
 		public abstract bool IsSignaled { get; }
 
-		// Takes the signal for a waiter that is about to return (auto-reset objects clear themselves here)
-		protected virtual void Acquire()
+		// Takes the signal for the thread whose wait is about to return (auto-reset objects clear themselves here, a mutex notes its owner)
+		protected virtual void Acquire(KThread thread)
 		{
 		}
 
@@ -36,7 +36,7 @@ namespace Alloy.Kernel.Ke
 			{
 				if (objects[i].IsSignaled)
 				{
-					objects[i].Acquire();
+					objects[i].Acquire(Scheduler.Current);
 					Scheduler.Unlock(flags);
 					return i;
 				}
@@ -83,7 +83,7 @@ namespace Alloy.Kernel.Ke
 				{
 					block.Thread.InWait = false;
 					block.Thread.WaitIndex = block.Index;
-					Acquire();
+					Acquire(block.Thread);
 					Scheduler.Wake(block.Thread);
 				}
 				block = next;
@@ -135,7 +135,7 @@ namespace Alloy.Kernel.Ke
 
 		public override bool IsSignaled => _signaled;
 
-		protected override void Acquire()
+		protected override void Acquire(KThread thread)
 		{
 			if (!_manualReset)
 				_signaled = false;

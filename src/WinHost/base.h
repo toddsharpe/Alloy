@@ -22,6 +22,14 @@
 #define ExitProcess PhxBaseExitProcess
 #define TerminateProcess PhxBaseTerminateProcess
 #define CreateThread PhxBaseCreateThread
+#define CloseHandle PhxBaseCloseHandle
+#define CreateEventW PhxBaseCreateEventW
+#define CreateEventExW PhxBaseCreateEventExW
+#define SleepConditionVariableCS PhxBaseSleepConditionVariableCS
+#define WakeConditionVariable PhxBaseWakeConditionVariable
+#define CreateThreadpoolWork PhxBaseCreateThreadpoolWork
+#define SubmitThreadpoolWork PhxBaseSubmitThreadpoolWork
+#define CloseThreadpoolWork PhxBaseCloseThreadpoolWork
 #define __stdio_common_vsprintf PhxBase__stdio_common_vsprintf
 #define __stdio_common_vsprintf_s PhxBase__stdio_common_vsprintf_s
 #define __stdio_common_vsnprintf_s PhxBase__stdio_common_vsnprintf_s

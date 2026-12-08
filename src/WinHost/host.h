@@ -187,7 +187,37 @@ void PhxInitializeHostExceptions(void);
 RUNTIME_FUNCTION* PhxLookupDynamicFunction(DWORD64 pc, DWORD64* imageBase);
 PVOID PhxCallOnContext(PVOID (*callback)(EXCEPTION_RECORD*, CONTEXT*), EXCEPTION_RECORD* record, CONTEXT* context);
 
-// The kernel's file calls (Abi/Syscalls.cs), which the layer itself never needed
+// Locks and waits (sync.c)
+void PhxInitializeSync(void);
+void PhxSyncThreadExit(void);
+PHXAPI BOOL WaitOnAddress(volatile void* address, void* compare, SIZE_T size, DWORD milliseconds);
+PHXAPI void WakeByAddressSingle(void* address);
+PHXAPI void WakeByAddressAll(void* address);
+PHXAPI void WakeAllConditionVariable(CONDITION_VARIABLE* variable);
+PHXAPI BOOL ReleaseSemaphore(HANDLE semaphore, LONG count, LONG* previous);
+PHXAPI BOOL ReleaseMutex(HANDLE mutex);
+
+// One timer on the pool's timer thread (threadpool.c): Due is called on that thread when the time comes, with no lock held
+typedef struct PhxTimer
+{
+	struct PhxTimer* Next;
+	ULONG64 When;
+	DWORD Period;
+	BOOL Active;
+	void (*Due)(struct PhxTimer* timer);
+	PVOID Context;
+} PhxTimer;
+
+void PhxInitializeThreadPool(void);
+void PhxSetTimer(PhxTimer* timer, ULONG64 when, DWORD period);
+BOOL PhxCancelTimer(PhxTimer* timer);
+ULONG64 PhxDueFromFileTime(LONGLONG due);
+
+// The kernel's calls (Abi/Syscalls.cs) which the layer itself never needed
+#define PhxSysCreateSemaphore 0x605
+#define PhxSysReleaseSemaphore 0x606
+#define PhxSysCreateMutex 0x607
+#define PhxSysReleaseMutex 0x608
 #define PhxSysCreateProcess 0x201
 #define PhxSysOpenFile 0x400
 #define PhxSysSeekFile 0x402

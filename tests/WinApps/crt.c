@@ -259,6 +259,57 @@ static void Files(void)
 static jmp_buf s_jump;
 static int s_signals;
 
+static void Scanning(void)
+{
+	int a = 0, b = 0, c = 0, count = 0;
+	unsigned hex = 0;
+	long long big = 0;
+	short small = 0;
+	unsigned char tiny = 0;
+	double d = 0;
+	float f = 0;
+	char word[32] = "", set[32] = "", pair[3] = "";
+	wchar_t wide[32] = L"";
+	double d2 = 0, d3 = 0, d4 = 0;
+	int end = 0;
+	int got = sscanf("  42 -17 0x1F 077 abc", "%d %d %i %i %31s%n", &a, &b, &c, &count, word, &end);
+	printf("%d: %d %d %d %d [%s] %d\n", got, a, b, c, count, word, end);
+	got = sscanf("ff 123456789012345 -5 200", "%x %lld %hd %hhu", &hex, &big, &small, &tiny);
+	printf("%d: %u %lld %d %u\n", got, hex, big, small, tiny);
+	got = sscanf("3.25 -1e3 0x1p4 inf .5x", "%lf %f %lf %lf %lf", &d, &f, &d2, &d3, &d4);
+	printf("%d: %g %g %g %g %g\n", got, d, f, d2, d3, d4);
+	got = sscanf("key = value with spaces; rest", " %31[a-z] = %31[^;];%n", word, set, &count);
+	printf("%d: [%s] [%s] %d\n", got, word, set, count);
+	got = sscanf("12345678", "%3d%*2d%2d%c", &a, &b, pair);
+	printf("%d: %d %d %c\n", got, a, b, pair[0]);
+	got = sscanf("xyz", "%2c", pair);
+	printf("%d: [%s]\n", got, pair);
+	printf("%d %d %d\n", sscanf("", "%d", &a), sscanf("   ", "%d", &a), sscanf("abc", "%d", &a));
+	printf("%d %d\n", sscanf("7 %", "%d %%", &a), sscanf("1,2,x", "%d,%d,%d", &a, &b, &c));
+	got = sscanf("wide text", "%ls %31S", wide, wide + 16);
+	printf("%d: [%ls] [%ls]\n", got, wide, wide + 16);
+	got = swscanf(L"10 twenty 3.5", L"%d %31ls %lf", &a, wide, &d);
+	printf("%d: %d [%ls] %g\n", got, a, wide, d);
+	got = swscanf(L"narrow 0x10", L"%31hs %i", word, &a);
+	printf("%d: [%s] %d\n", got, word, a);
+	got = sscanf_s("fits toolongtofit", "%s %s", word, (unsigned)sizeof(word), set, 4u);
+	printf("%d: [%s] [%s]\n", got, word, set);
+
+	const char* name = "crt_scan.tmp";
+	FILE* file = fopen(name, "w");
+	if (file == NULL)
+		return;
+	fputs("3 apples 1.5\n4 pears 2.25\nend\n", file);
+	fclose(file);
+	file = fopen(name, "r");
+	while ((got = fscanf(file, "%d %31s %lf", &a, word, &d)) == 3)
+		printf("%d %s at %.2f\n", a, word, d);
+	int next = fgetc(file);
+	printf("stopped with %d at '%c', then %d\n", got, next, fscanf(file, "%*s %d", &a));
+	fclose(file);
+	remove(name);
+}
+
 static void Deep(int depth)
 {
 	if (depth == 0)
@@ -322,6 +373,7 @@ int main(void)
 	Math();
 	Time();
 	Files();
+	Scanning();
 	Control();
 	atexit(First);
 	atexit(Second);

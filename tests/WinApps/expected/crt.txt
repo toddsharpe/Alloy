@@ -74,6 +74,21 @@ size 32 [LINE 1]
 remove -1 again 0
 missing 1 No such file or directory
 Permission denied | Permission denied | Permission denied
+5: 42 -17 31 63 [abc] 21
+4: 255 123456789012345 -5 200
+5: 3.25 -1000 16 inf 0.5
+2: [key] [value with spaces] 24
+3: 123 67 8
+1: [xy]
+-1 -1 0
+1 2
+2: [wide] [text]
+3: 10 [twenty] 3.5
+2: [narrow] 16
+1: [fits] []
+3 apples at 1.50
+4 pears at 2.25
+stopped with 0 at 'e', then -1
 longjmp 42
 signals 17 default 1
 env 1 1

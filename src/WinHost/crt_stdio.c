@@ -487,27 +487,66 @@ PHXAPI char* fgets(char* buffer, int size, FILE* stream)
 	return length == 0 ? NULL : buffer;
 }
 
+// scanf's reads, made with the stream locked: a byte, and one given back
+int PhxStreamGet(FILE* stream)
+{
+	return PhxGetByte(stream);
+}
+
+void PhxStreamUnget(FILE* stream, int value)
+{
+	if (value == EOF || stream->PushedCount >= (int)sizeof(stream->Pushed))
+		return;
+	stream->Pushed[stream->PushedCount++] = (BYTE)value;
+	stream->Flags &= ~PhxStreamEof;
+}
+
 // One UTF-8 sequence from the stream as UTF-16; above the basic plane only the first unit of the pair is returned
+int PhxStreamGetWide(FILE* stream)
+{
+	int lead = PhxGetByte(stream);
+	if (lead == EOF)
+		return EOF;
+	int extra = lead >= 0xF0 ? 3 : lead >= 0xE0 ? 2 : lead >= 0xC0 ? 1 : 0;
+	DWORD code = extra == 0 ? (DWORD)lead : (DWORD)lead & (0x3F >> extra);
+	for (int i = 0; i < extra; i++)
+	{
+		int next = PhxGetByte(stream);
+		if (next == EOF)
+			break;
+		code = (code << 6) | ((DWORD)next & 0x3F);
+	}
+	return code >= 0x10000 ? (int)(0xD800 + ((code - 0x10000) >> 10)) : (int)code;
+}
+
+// A UTF-16 unit given back as the UTF-8 bytes it was read from, last byte first since the bytes pushed come out in reverse
+void PhxStreamUngetWide(FILE* stream, int value)
+{
+	if (value == EOF)
+		return;
+	if (value >= 0x800)
+		PhxStreamUnget(stream, 0x80 | (value & 0x3F));
+	if (value >= 0x80)
+		PhxStreamUnget(stream, 0x80 | ((value >> (value >= 0x800 ? 6 : 0)) & 0x3F));
+	PhxStreamUnget(stream, value < 0x80 ? value : value < 0x800 ? 0xC0 | (value >> 6) : 0xE0 | (value >> 12));
+}
+
 PHXAPI wint_t fgetwc(FILE* stream)
 {
 	PhxLockStream(stream);
-	int lead = PhxGetByte(stream);
-	wint_t result = WEOF;
-	if (lead != EOF)
-	{
-		int extra = lead >= 0xF0 ? 3 : lead >= 0xE0 ? 2 : lead >= 0xC0 ? 1 : 0;
-		DWORD code = extra == 0 ? (DWORD)lead : (DWORD)lead & (0x3F >> extra);
-		for (int i = 0; i < extra; i++)
-		{
-			int next = PhxGetByte(stream);
-			if (next == EOF)
-				break;
-			code = (code << 6) | ((DWORD)next & 0x3F);
-		}
-		result = code >= 0x10000 ? (wint_t)(0xD800 + ((code - 0x10000) >> 10)) : (wint_t)code;
-	}
+	int value = PhxStreamGetWide(stream);
 	PhxUnlockStream(stream);
-	return result;
+	return value == EOF ? WEOF : (wint_t)value;
+}
+
+PHXAPI wint_t ungetwc(wint_t value, FILE* stream)
+{
+	if (value == WEOF)
+		return WEOF;
+	PhxLockStream(stream);
+	PhxStreamUngetWide(stream, value);
+	PhxUnlockStream(stream);
+	return value;
 }
 
 PHXAPI wint_t getwc(FILE* stream)
