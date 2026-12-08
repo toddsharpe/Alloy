@@ -84,9 +84,9 @@ PHXAPI HANDLE CreateFileW(const wchar_t* name, DWORD access, DWORD share, PVOID 
 	const wchar_t* pipeName = PhxPipeName(name);
 	if (pipeName != NULL)
 		return PhxOpenNamedPipe(pipeName, flags);
-	HANDLE console = PhxOpenConsoleDevice(name, access);
-	if (console != NULL)
-		return console;
+	HANDLE device = PhxOpenDevice(name, access, disposition);
+	if (device != NULL)
+		return device;
 	char path[MAX_PATH];
 	int length = PhxPathToAlloy(name, path, sizeof(path));
 	if (length <= 0)
@@ -203,11 +203,16 @@ PHXAPI DWORD GetFileSize(HANDLE file, DWORD* high)
 	return (DWORD)size;
 }
 
-// A file ends where its position is: beyond the end the gap is written as zeros, at the end nothing changes, and before it the call is refused, the kernel not yet being able to shorten a file
+// A file ends where its position is: beyond the end the gap is written as zeros, at the end nothing changes, and before it the call is refused, the kernel not yet being able to shorten a file. The null device has no end to set
 PHXAPI BOOL SetEndOfFile(HANDLE file)
 {
 	static const BYTE zeros[4096];
 	LONGLONG position, size;
+	if (PhxDeviceKind(file) == PhxNullDevice)
+	{
+		SetLastError(ERROR_INVALID_FUNCTION);
+		return FALSE;
+	}
 	if (!SetFilePointerEx(file, 0, &position, 1) || !GetFileSizeEx(file, &size))
 		return FALSE;
 	if (position < size)
@@ -230,21 +235,30 @@ PHXAPI BOOL SetEndOfFile(HANDLE file)
 	return TRUE;
 }
 
-// Every write reaches the volume's cache as it is made; there is nothing held back in the process to flush
+// Every write reaches the volume's cache as it is made; there is nothing held back in the process to flush. The null device refuses, as it does on Windows
 PHXAPI BOOL FlushFileBuffers(HANDLE file)
 {
-	(void)file;
+	if (PhxDeviceKind(file) == PhxNullDevice)
+	{
+		SetLastError(ERROR_INVALID_FUNCTION);
+		return FALSE;
+	}
 	return TRUE;
 }
 
-// A name of the console is there whether or not a file is, with the attributes Windows gives a device, which a command interpreter asks for before it copies from one
+// A device is there whether or not a file is, with the attributes Windows gives one, which a command interpreter asks for before it copies from one
 PHXAPI DWORD GetFileAttributesW(const wchar_t* name)
 {
 	char path[MAX_PATH];
 	ULONG64 size;
 	BOOL directory;
-	if (name != NULL && PhxConsoleName(name) != 0)
-		return FILE_ATTRIBUTE_ARCHIVE;
+	if (name != NULL && PhxDeviceName(name) != 0)
+	{
+		if (PhxDeviceDirectory(name))
+			return FILE_ATTRIBUTE_ARCHIVE;
+		SetLastError(ERROR_PATH_NOT_FOUND);
+		return INVALID_FILE_ATTRIBUTES;
+	}
 	int length = PhxPathToAlloy(name, path, sizeof(path));
 	if (length <= 0 || !PhxStat(path, length, &size, &directory))
 	{
@@ -252,6 +266,28 @@ PHXAPI DWORD GetFileAttributesW(const wchar_t* name)
 		return INVALID_FILE_ATTRIBUTES;
 	}
 	return directory ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_ARCHIVE;
+}
+
+// Whether the directory a device is named in is there, as it must be for the device to be: the null device is in every directory, which is how an old script asks whether a directory exists
+BOOL PhxDeviceDirectory(const wchar_t* name)
+{
+	wchar_t directory[MAX_PATH];
+	size_t length = 0;
+	if (wcsncmp(name, L"\\\\.\\", 4) == 0)
+		return TRUE;
+	for (size_t i = 0; name[i] != 0; i++)
+	{
+		if (name[i] == '\\' || name[i] == '/')
+			length = i + 1;
+	}
+	if (length == 0)
+		return TRUE;
+	if (length >= MAX_PATH)
+		return FALSE;
+	memcpy(directory, name, length * sizeof(wchar_t));
+	directory[length] = 0;
+	DWORD attributes = GetFileAttributesW(directory);
+	return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
 }
 
 PHXAPI DWORD GetFileAttributesA(const char* name)
@@ -262,17 +298,17 @@ PHXAPI DWORD GetFileAttributesA(const char* name)
 	return attributes;
 }
 
-// The console has attributes and nothing else a file has: asked for the rest, Windows refuses, each name in its own way
+// A device has attributes and nothing else a file has: asked for the rest, Windows refuses, each name in its own way
 PHXAPI BOOL GetFileAttributesExW(const wchar_t* name, int level, WIN32_FILE_ATTRIBUTE_DATA* data)
 {
 	(void)level;
 	char path[MAX_PATH];
 	ULONG64 size;
 	BOOL directory;
-	int console = name != NULL ? PhxConsoleName(name) : 0;
-	if (console != 0)
+	int device = name != NULL ? PhxDeviceName(name) : 0;
+	if (device != 0)
 	{
-		SetLastError(console == 1 ? ERROR_INVALID_PARAMETER : ERROR_INVALID_FUNCTION);
+		SetLastError(!PhxDeviceDirectory(name) ? ERROR_PATH_NOT_FOUND : device == PhxNameCon || device == PhxNameNul ? ERROR_INVALID_PARAMETER : ERROR_INVALID_FUNCTION);
 		return FALSE;
 	}
 	int length = PhxPathToAlloy(name, path, sizeof(path));
@@ -326,8 +362,14 @@ static BOOL PhxDelete(const wchar_t* name, BOOL wantDirectory)
 	return error == ERROR_SUCCESS;
 }
 
+// A device is not to be deleted
 PHXAPI BOOL DeleteFileW(const wchar_t* name)
 {
+	if (name != NULL && PhxDeviceName(name) != 0)
+	{
+		SetLastError(ERROR_ACCESS_DENIED);
+		return FALSE;
+	}
 	return PhxDelete(name, FALSE);
 }
 
@@ -459,16 +501,32 @@ PHXAPI BOOL FindNextFileW(HANDLE handle, WIN32_FIND_DATAW* data)
 	return FALSE;
 }
 
-// A search for a name of the console finds it, an empty file of that name in any directory, as a search on Windows finds a device; a command interpreter looks for what it is to copy this way before it opens it
+// The name of a device as it was written, after any directory and a device's prefix
+static const wchar_t* PhxDeviceLast(const wchar_t* name)
+{
+	const wchar_t* last = name;
+	for (const wchar_t* at = name; *at != 0; at++)
+	{
+		if (*at == '\\' || *at == '/')
+			last = at + 1;
+	}
+	return last;
+}
+
+// A search for a device finds it, an empty file of that name in a directory that is there, as a search on Windows does; a command interpreter looks for what it is to copy this way before it opens it
 static HANDLE PhxFindDevice(const wchar_t* name, WIN32_FIND_DATAW* data)
 {
+	if (!PhxDeviceDirectory(name))
+	{
+		SetLastError(ERROR_PATH_NOT_FOUND);
+		return INVALID_HANDLE_VALUE;
+	}
 	PhxFind* find = (PhxFind*)calloc(1, sizeof(PhxFind));
 	find->Magic = PhxFindMagic;
 	find->Entries = (PhxDirectoryEntry*)calloc(1, sizeof(PhxDirectoryEntry));
 	find->Count = 1;
 	find->Pattern[0] = '*';
-	if (wcsncmp(name, L"\\\\.\\", 4) == 0)
-		name += 4;
+	name = PhxDeviceLast(name);
 	for (int i = 0; name[i] != 0 && name[i] != ':' && i < 15; i++)
 		find->Entries[0].Name[i] = (char)name[i];
 	FindNextFileW(find, data);
@@ -483,7 +541,7 @@ PHXAPI HANDLE FindFirstFileExW(const wchar_t* name, int level, WIN32_FIND_DATAW*
 	(void)flags;
 	wchar_t full[MAX_PATH];
 	char path[MAX_PATH];
-	if (name != NULL && PhxConsoleName(name) != 0)
+	if (name != NULL && PhxDeviceName(name) != 0)
 		return PhxFindDevice(name, data);
 	if (name == NULL || PhxFullPath(name, full, MAX_PATH) <= 0)
 	{
@@ -558,13 +616,11 @@ PHXAPI BOOL FindClose(HANDLE handle)
 	return TRUE;
 }
 
-// The full path of a name of the console, which is a device in whatever directory it is asked about: the device prefix and the name without its colon
+// The full path of a device, which is one whatever directory it is asked about: the device prefix and the name without its directory or its colon
 static int PhxDevicePath(const wchar_t* name, wchar_t* full)
 {
-	if (wcsncmp(name, L"\\\\.\\", 4) == 0)
-		name += 4;
 	wcscpy(full, L"\\\\.\\");
-	wcscat(full, name);
+	wcscat(full, PhxDeviceLast(name));
 	int length = (int)wcslen(full);
 	if (full[length - 1] == ':')
 		full[--length] = 0;
@@ -575,7 +631,7 @@ static int PhxDevicePath(const wchar_t* name, wchar_t* full)
 PHXAPI DWORD GetFullPathNameW(const wchar_t* name, DWORD size, wchar_t* buffer, wchar_t** filePart)
 {
 	wchar_t full[MAX_PATH];
-	int length = name == NULL || name[0] == 0 ? -1 : PhxConsoleName(name) != 0 ? PhxDevicePath(name, full) : PhxFullPath(name, full, MAX_PATH);
+	int length = name == NULL || name[0] == 0 ? -1 : PhxDeviceName(name) != 0 ? PhxDevicePath(name, full) : PhxFullPath(name, full, MAX_PATH);
 	if (length <= 0)
 	{
 		SetLastError(ERROR_INVALID_PARAMETER);
@@ -588,7 +644,7 @@ PHXAPI DWORD GetFullPathNameW(const wchar_t* name, DWORD size, wchar_t* buffer, 
 	if (filePart != NULL)
 	{
 		wchar_t* slash = wcsrchr(buffer, '\\');
-		BOOL device = PhxConsoleName(name) != 0 && wcsncmp(name, L"\\\\.\\", 4) != 0;
+		BOOL device = PhxDeviceName(name) != 0 && wcsncmp(name, L"\\\\.\\", 4) != 0;
 		*filePart = slash != NULL && slash[1] != 0 && !device ? slash + 1 : NULL;
 	}
 	return (DWORD)length;

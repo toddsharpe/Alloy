@@ -5,12 +5,14 @@
 #define DRIVE_FIXED 3
 #define DRIVE_NO_ROOT_DIR 1
 #define ERROR_MORE_DATA 234
+#define ERROR_INVALID_FUNCTION 1
 #define ERROR_PATH_NOT_FOUND 3
 #define ERROR_BROKEN_PIPE 109
 #define ERROR_NO_DATA 232
 #define ERROR_NOACCESS 998
 #define GENERIC_WRITE 0x40000000
 #define GENERIC_ALL 0x10000000
+#define TRUNCATE_EXISTING 5
 #define PhxVolumeSerial 0xA110F00D
 #define PhxMaxMarks 64
 #define PhxLineRoom 1024
@@ -32,6 +34,7 @@ typedef struct { HANDLE Handle; int Kind; } PhxConsoleMark;
 static CRITICAL_SECTION s_consoleLock;
 static CRITICAL_SECTION s_keysLock;
 static PhxConsoleMark s_marks[PhxMaxMarks];
+static volatile LONG s_marked;
 static BOOL s_attached;
 static HANDLE s_keys;
 static HANDLE s_screen;
@@ -59,11 +62,11 @@ void PhxInitializeConsole(void)
 	InitializeCriticalSection(&s_keysLock);
 }
 
-// Which end of the console a handle is, the keys or the screen, or 0 when it is neither
-int PhxConsoleKind(HANDLE handle)
+// Which device a handle is, an end of the console or the null device, or 0 when it is neither, as every handle is in a program that has opened no device
+int PhxDeviceKind(HANDLE handle)
 {
 	int kind = 0;
-	if (!s_attached || handle == NULL || handle == INVALID_HANDLE_VALUE)
+	if (s_marked == 0 || handle == NULL || handle == INVALID_HANDLE_VALUE)
 		return 0;
 	EnterCriticalSection(&s_consoleLock);
 	for (int i = 0; i < PhxMaxMarks && kind == 0; i++)
@@ -75,7 +78,7 @@ int PhxConsoleKind(HANDLE handle)
 	return kind;
 }
 
-static void PhxMarkConsole(HANDLE handle, int kind)
+static void PhxMarkDevice(HANDLE handle, int kind)
 {
 	EnterCriticalSection(&s_consoleLock);
 	for (int i = 0; i < PhxMaxMarks; i++)
@@ -84,32 +87,35 @@ static void PhxMarkConsole(HANDLE handle, int kind)
 		{
 			s_marks[i].Handle = handle;
 			s_marks[i].Kind = kind;
+			s_marked++;
 			break;
 		}
 	}
 	LeaveCriticalSection(&s_consoleLock);
 }
 
-// A handle that is closed is the console's no longer: the kernel gives its number to the next thing opened
-void PhxConsoleHandleClosing(HANDLE handle)
+// A handle that is closed is a device's no longer: the kernel gives its number to the next thing opened
+void PhxDeviceHandleClosing(HANDLE handle)
 {
-	if (!s_attached)
+	if (s_marked == 0)
 		return;
 	EnterCriticalSection(&s_consoleLock);
 	for (int i = 0; i < PhxMaxMarks; i++)
 	{
-		if (s_marks[i].Handle == handle)
-			s_marks[i].Handle = NULL;
+		if (s_marks[i].Handle != handle)
+			continue;
+		s_marks[i].Handle = NULL;
+		s_marked--;
 	}
 	LeaveCriticalSection(&s_consoleLock);
 }
 
-// A second handle to an end of the console is that end too
-void PhxConsoleDuplicated(HANDLE source, HANDLE duplicate)
+// A second handle to a device is that device too
+void PhxDeviceDuplicated(HANDLE source, HANDLE duplicate)
 {
-	int kind = PhxConsoleKind(source);
+	int kind = PhxDeviceKind(source);
 	if (kind != 0)
-		PhxMarkConsole(duplicate, kind);
+		PhxMarkDevice(duplicate, kind);
 }
 
 // The streams the start data names are the console's: each gets its mark, and a handle to each end is kept apart from them, since a program closes and replaces its streams and still has its console
@@ -119,8 +125,15 @@ void PhxAttachConsole(const BYTE* streams, SHORT columns, SHORT rows, SHORT curs
 	{
 		HANDLE stream = g_phx.StdHandles[i];
 		HANDLE* kept = i == 0 ? &s_keys : &s_screen;
-		if (streams[i] == 0 || stream == NULL || stream == INVALID_HANDLE_VALUE || stream == PhxLogHandle)
+		if (streams[i] == PhxLogStream)
+			g_phx.StdHandles[i] = PhxLogHandle;
+		if (streams[i] == 0 || streams[i] == PhxLogStream || stream == NULL || stream == INVALID_HANDLE_VALUE || stream == PhxLogHandle)
 			continue;
+		if (streams[i] == PhxNullDevice)
+		{
+			PhxMarkDevice(stream, PhxNullDevice);
+			continue;
+		}
 		if (*kept == NULL)
 		{
 			LONG64 copy = PhxSyscall1(PhxSysDuplicateHandle, stream);
@@ -129,7 +142,7 @@ void PhxAttachConsole(const BYTE* streams, SHORT columns, SHORT rows, SHORT curs
 			*kept = (HANDLE)copy;
 		}
 		s_attached = TRUE;
-		PhxMarkConsole(stream, i == 0 ? PhxConsoleInput : PhxConsoleOutput);
+		PhxMarkDevice(stream, i == 0 ? PhxConsoleInput : PhxConsoleOutput);
 	}
 	if (columns > 0 && rows > 0)
 	{
@@ -140,13 +153,16 @@ void PhxAttachConsole(const BYTE* streams, SHORT columns, SHORT rows, SHORT curs
 	s_cursor.Y = cursorY >= 0 && cursorY < s_size.Y ? cursorY : (SHORT)(s_size.Y - 1);
 }
 
-// What a child is told of the console: which of the streams it is given are the console's, the size of the screen and where the cursor was left
+// What a child is told of the streams it is given: which are the console's, with the size of the screen and where the cursor was left, which are the null device, a handle saying nothing of what it is a handle to, and which are the kernel log
 void PhxDescribeConsole(const HANDLE* streams, PhxStartBlock* block)
 {
+	for (int i = 0; i < 3; i++)
+	{
+		int kind = PhxDeviceKind(streams[i]);
+		block->Streams[i] = (BYTE)(streams[i] == PhxLogHandle ? PhxLogStream : kind == PhxNullDevice ? PhxNullDevice : kind == (i == 0 ? PhxConsoleInput : PhxConsoleOutput));
+	}
 	if (!s_attached)
 		return;
-	for (int i = 0; i < 3; i++)
-		block->Streams[i] = (BYTE)(PhxConsoleKind(streams[i]) == (i == 0 ? PhxConsoleInput : PhxConsoleOutput));
 	block->Columns = s_size.X;
 	block->Rows = s_size.Y;
 	block->CursorX = s_cursor.X;
@@ -383,7 +399,7 @@ BOOL ReadConsoleW(HANDLE console, void* buffer, DWORD count, DWORD* read, PVOID 
 	(void)control;
 	wchar_t* characters = (wchar_t*)buffer;
 	DWORD taken = 0;
-	if (PhxConsoleKind(console) != PhxConsoleInput)
+	if (PhxDeviceKind(console) != PhxConsoleInput)
 	{
 		if (read != NULL)
 			*read = 0;
@@ -432,7 +448,7 @@ PHXAPI BOOL ReadConsoleA(HANDLE console, PVOID buffer, DWORD count, DWORD* read,
 {
 	(void)control;
 	DWORD moved = 0;
-	DWORD error = PhxConsoleKind(console) == PhxConsoleInput ? PhxConsoleRead(buffer, count, &moved, FALSE) : ERROR_INVALID_HANDLE;
+	DWORD error = PhxDeviceKind(console) == PhxConsoleInput ? PhxConsoleRead(buffer, count, &moved, FALSE) : ERROR_INVALID_HANDLE;
 	if (read != NULL)
 		*read = moved;
 	if (error == ERROR_BROKEN_PIPE)
@@ -444,7 +460,7 @@ PHXAPI BOOL ReadConsoleA(HANDLE console, PVOID buffer, DWORD count, DWORD* read,
 
 BOOL WriteConsoleW(HANDLE console, const void* buffer, DWORD count, DWORD* written, PVOID reserved)
 {
-	if (PhxConsoleKind(console) != PhxConsoleOutput)
+	if (PhxDeviceKind(console) != PhxConsoleOutput)
 		return PhxBaseWriteConsoleW(console, buffer, count, written, reserved);
 	const wchar_t* characters = (const wchar_t*)buffer;
 	char bytes[256];
@@ -496,7 +512,7 @@ PHXAPI BOOL WriteConsoleA(HANDLE console, const void* buffer, DWORD count, DWORD
 {
 	(void)reserved;
 	DWORD moved = 0;
-	DWORD error = PhxConsoleKind(console) == PhxConsoleOutput ? PhxConsoleWrite(buffer, count, &moved) : ERROR_INVALID_HANDLE;
+	DWORD error = PhxDeviceKind(console) == PhxConsoleOutput ? PhxConsoleWrite(buffer, count, &moved) : ERROR_INVALID_HANDLE;
 	if (written != NULL)
 		*written = moved;
 	if (error != ERROR_SUCCESS)
@@ -507,8 +523,8 @@ PHXAPI BOOL WriteConsoleA(HANDLE console, const void* buffer, DWORD count, DWORD
 // The modes are kept for the program that set them, each process having its own: the terminal edits a line and shows it whatever they say
 BOOL GetConsoleMode(HANDLE console, DWORD* mode)
 {
-	int kind = PhxConsoleKind(console);
-	if (kind == 0)
+	int kind = PhxDeviceKind(console);
+	if (kind != PhxConsoleInput && kind != PhxConsoleOutput)
 	{
 		SetLastError(ERROR_INVALID_HANDLE);
 		return FALSE;
@@ -519,8 +535,8 @@ BOOL GetConsoleMode(HANDLE console, DWORD* mode)
 
 PHXAPI BOOL SetConsoleMode(HANDLE console, DWORD mode)
 {
-	int kind = PhxConsoleKind(console);
-	if (kind == 0)
+	int kind = PhxDeviceKind(console);
+	if (kind != PhxConsoleInput && kind != PhxConsoleOutput)
 	{
 		SetLastError(ERROR_INVALID_HANDLE);
 		return FALSE;
@@ -535,7 +551,7 @@ PHXAPI BOOL SetConsoleMode(HANDLE console, DWORD mode)
 // TRUE for a handle to the screen; one that is not is refused as every console call refuses it
 static BOOL PhxIsScreen(HANDLE console)
 {
-	if (PhxConsoleKind(console) == PhxConsoleOutput)
+	if (PhxDeviceKind(console) == PhxConsoleOutput)
 		return TRUE;
 	SetLastError(ERROR_INVALID_HANDLE);
 	return FALSE;
@@ -543,7 +559,7 @@ static BOOL PhxIsScreen(HANDLE console)
 
 static BOOL PhxIsKeys(HANDLE console)
 {
-	if (PhxConsoleKind(console) == PhxConsoleInput)
+	if (PhxDeviceKind(console) == PhxConsoleInput)
 		return TRUE;
 	SetLastError(ERROR_INVALID_HANDLE);
 	return FALSE;
@@ -967,26 +983,49 @@ PHXAPI BOOL SetConsoleOutputCP(UINT codePage)
 	return codePage == 65001;
 }
 
-// CONIN$, CONOUT$ and CON name the console a program has, each open a new handle to the end asked for, CON's by whether it is opened to read or to write; NULL when the name is none of them, and no handle when there is no console or the program was not given that end of it
-// Which of the console's names a file name is: 1 for CON, 2 for CONIN$, 3 for CONOUT$, a colon after it allowed and a device's prefix before it, and 0 for a name that is a file's
-int PhxConsoleName(const wchar_t* name)
+// Which device a file name is: CON, CONIN$ and CONOUT$ are the console and NUL the null device, a colon after the name allowed and a device's prefix before it, and 0 for a name that is a file's. The console's names are devices on their own; NUL is one at the end of a path too, as Windows still has it
+int PhxDeviceName(const wchar_t* name)
 {
-	static const wchar_t* const names[] = { L"CON", L"CONIN$", L"CONOUT$" };
+	static const wchar_t* const names[] = { L"CON", L"CONIN$", L"CONOUT$", L"NUL" };
 	if (wcsncmp(name, L"\\\\.\\", 4) == 0)
 		name += 4;
-	for (int i = 0; i < 3; i++)
+	const wchar_t* last = name;
+	for (const wchar_t* at = name; *at != 0; at++)
 	{
+		if (*at == '\\' || *at == '/')
+			last = at + 1;
+	}
+	for (int i = 0; i < 4; i++)
+	{
+		const wchar_t* candidate = i + 1 == PhxNameNul ? last : name;
 		size_t length = wcslen(names[i]);
-		if (_wcsnicmp(name, names[i], length) == 0 && (name[length] == 0 || (name[length] == ':' && name[length + 1] == 0)))
+		if (_wcsnicmp(candidate, names[i], length) == 0 && (candidate[length] == 0 || (candidate[length] == ':' && candidate[length + 1] == 0)))
 			return i + 1;
 	}
 	return 0;
 }
 
-HANDLE PhxOpenConsoleDevice(const wchar_t* name, DWORD access)
+// The null device opened: it is there in every directory that is, however it is asked for but to be emptied, and the kernel has the device itself, which a child can be handed
+static HANDLE PhxOpenNull(const wchar_t* name, DWORD disposition)
 {
-	int which = PhxConsoleName(name);
-	BOOL keys = which == 2 || (which == 1 && (access & (GENERIC_WRITE | GENERIC_ALL)) == 0);
+	LONG64 device = !PhxDeviceDirectory(name) || disposition == TRUNCATE_EXISTING ? 0 : PhxSyscall0(PhxSysOpenNull);
+	if (device <= 0)
+	{
+		SetLastError(disposition == TRUNCATE_EXISTING ? ERROR_INVALID_FUNCTION : ERROR_PATH_NOT_FOUND);
+		return INVALID_HANDLE_VALUE;
+	}
+	PhxMarkDevice((HANDLE)device, PhxNullDevice);
+	SetLastError(ERROR_SUCCESS);
+	return (HANDLE)device;
+}
+
+// CONIN$, CONOUT$ and CON name the console a program has, each open a new handle to the end asked for, CON's by whether it is opened to read or to write; NULL when the name is no device's, and no handle when there is no console or the program was not given that end of it
+HANDLE PhxOpenDevice(const wchar_t* name, DWORD access, DWORD disposition)
+{
+	int which = PhxDeviceName(name);
+	if (which == PhxNameNul)
+		return PhxOpenNull(name, disposition);
+	BOOL keys = which == PhxNameConIn || (which == PhxNameCon && (access & (GENERIC_WRITE | GENERIC_ALL)) == 0);
 	BOOL screen = which != 0 && !keys;
 	if (!keys && !screen)
 		return NULL;
@@ -997,7 +1036,7 @@ HANDLE PhxOpenConsoleDevice(const wchar_t* name, DWORD access)
 		SetLastError(ERROR_INVALID_HANDLE);
 		return INVALID_HANDLE_VALUE;
 	}
-	PhxMarkConsole((HANDLE)copy, keys ? PhxConsoleInput : PhxConsoleOutput);
+	PhxMarkDevice((HANDLE)copy, keys ? PhxConsoleInput : PhxConsoleOutput);
 	SetLastError(ERROR_SUCCESS);
 	return (HANDLE)copy;
 }
@@ -1037,7 +1076,7 @@ BOOL DuplicateHandle(HANDLE sourceProcess, HANDLE source, HANDLE targetProcess, 
 	{
 		PhxAdoptDuplicate(source, (HANDLE)handle);
 		PhxDuplicateSection(source, (HANDLE)handle);
-		PhxConsoleDuplicated(source, (HANDLE)handle);
+		PhxDeviceDuplicated(source, (HANDLE)handle);
 		if (PhxIsAsync(source))
 			PhxMarkAsync((HANDLE)handle);
 		if ((options & 1) != 0)

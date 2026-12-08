@@ -6,6 +6,7 @@
 #define FILE_ATTRIBUTE_DIRECTORY 0x10
 #define FILE_ATTRIBUTE_ARCHIVE 0x20
 #define INVALID_FILE_ATTRIBUTES 0xFFFFFFFF
+#define ERROR_INVALID_FUNCTION 1
 #define ERROR_FILE_NOT_FOUND 2
 #define ERROR_NO_MORE_FILES 18
 #define ERROR_BAD_LENGTH 24
@@ -218,7 +219,7 @@ void PhxAdoptDuplicate(HANDLE source, HANDLE duplicate)
 DWORD GetFileType(HANDLE file)
 {
 	PhxOpenFile known;
-	if (PhxConsoleKind(file) != 0)
+	if (PhxDeviceKind(file) != 0)
 	{
 		SetLastError(ERROR_SUCCESS);
 		return FILE_TYPE_CHAR;
@@ -263,9 +264,15 @@ static BOOL PhxGetFileFacts(HANDLE handle, PhxFileFacts* facts)
 	return TRUE;
 }
 
+// The null device has none of what is asked about a file
 PHXAPI BOOL GetFileInformationByHandle(HANDLE handle, BY_HANDLE_FILE_INFORMATION* information)
 {
 	PhxFileFacts facts;
+	if (PhxDeviceKind(handle) == PhxNullDevice)
+	{
+		SetLastError(ERROR_INVALID_FUNCTION);
+		return FALSE;
+	}
 	if (!PhxGetFileFacts(handle, &facts))
 		return FALSE;
 	memset(information, 0, sizeof(BY_HANDLE_FILE_INFORMATION));

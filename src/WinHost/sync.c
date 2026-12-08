@@ -454,7 +454,7 @@ BOOL CloseHandle(HANDLE handle)
 	PhxPipeHandleClosing(handle);
 	PhxPortHandleClosing(handle);
 	PhxSnapshotHandleClosing(handle);
-	PhxConsoleHandleClosing(handle);
+	PhxDeviceHandleClosing(handle);
 	if (PhxCloseOpenFile(handle, &result) || PhxCloseSection(handle, &result))
 		return result;
 	return PhxClosingHandle(handle) ? PhxBaseCloseHandle(handle) : TRUE;
