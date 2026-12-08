@@ -530,6 +530,7 @@ int wmain(int argc, wchar_t** argv)
 	PhxInitializeResources();
 	PhxInitializePorts();
 	PhxInitializeSnapshots();
+	PhxInitializeRegistry();
 	PhxInitializeModules();
 	PhxInitializeHostExceptions();
 	PhxBuildEnvironment();
