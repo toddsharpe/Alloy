@@ -39,6 +39,8 @@ if (-not $NoBuild)
 {
 	& (Join-Path $PSScriptRoot 'build.ps1') -KernelArgs 'run=@/winapps/tests.txt' | Select-Object -Last 1
 	if ($LASTEXITCODE -ne 0) { throw 'wintest: build failed' }
+	# The compilers' servers stay resident after a build and can hold the memory the VM needs to start
+	& dotnet build-server shutdown | Out-Null
 }
 $log = Join-Path $root 'build\wintest.log'
 & (Join-Path $PSScriptRoot 'boot_test.ps1') -Seconds $Seconds -Until 'init: run done' -Log $log 6>$null | Out-Null

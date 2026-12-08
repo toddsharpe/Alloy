@@ -1,0 +1,20 @@
+slim lock: 20000 20000 torn 0, try 1 0
+queue: produced 2000 consumed 2001000, timed out 1 error 1460
+once: 1 time, pending 0 context 0000000000001230
+semaphore: never more than two inside 1, release past the maximum 0 error 298, previous 1, wait when empty 258
+mutex: again 0
+another thread: wait 258, release 0 error 288
+mutex: released 1 1 0 error 288
+another thread: wait 0, release 1 error 0
+names: 0 183, set through one and waited through the others 0 0, missing 1 error 2
+names: still set after two closes 0
+address: timed out 1 error 1460, woken 0, changed 1
+signal and wait: 258 0
+waitable timer: before 258, fired 0, no sooner than asked 1, cancel 1
+work: 100 callbacks
+simple callbacks: 0 0, 2 calls
+timer: set 1, three periods 0, set after cancelling 0
+wait: signalled 1000, timed out 1258
+registered wait: 0, 3000, unregistered 1
+timer queue: 0, 2000, deleted 1
+exit 0

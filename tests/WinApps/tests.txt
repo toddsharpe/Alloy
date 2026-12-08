@@ -5,4 +5,6 @@ crt.exe
 seh.exe
 except.exe
 threads.exe
+locks.exe
 usedll.exe
+aot.exe one two

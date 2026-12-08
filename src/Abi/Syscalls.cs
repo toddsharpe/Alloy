@@ -58,6 +58,10 @@ namespace Alloy.Abi
 		SetEvent = 0x602,
 		ResetEvent = 0x603,
 		WaitForMultiple = 0x604,
+		CreateSemaphore = 0x605,
+		ReleaseSemaphore = 0x606,
+		CreateMutex = 0x607,
+		ReleaseMutex = 0x608,
 
 		VirtualAlloc = 0x700,
 		VirtualFree = 0x701,

@@ -292,6 +292,11 @@ PHXAPI BOOL SetStdHandle(DWORD which, HANDLE handle)
 	return TRUE;
 }
 
+PHXAPI BOOLEAN RtlDllShutdownInProgress(void)
+{
+	return s_exiting != 0;
+}
+
 // DLLs hear that the process is ending once, on the thread that ends it, and the C runtime's streams are written out as its DLL would on the way; atexit lists belong to exit and are not run
 __declspec(noreturn) void ExitProcess(DWORD exitCode)
 {
@@ -321,6 +326,7 @@ PHXAPI __declspec(noreturn) void ExitThread(DWORD exitCode)
 {
 	PhxTeb* teb = PhxCurrentTeb();
 	PhxRunModuleEntries(DLL_THREAD_DETACH);
+	PhxSyncThreadExit();
 	PhxDetachThread(teb);
 	PhxDetachThreadModules(teb);
 	PhxSyscall1(PhxSysExitThread, exitCode);
@@ -443,6 +449,8 @@ static DWORD PhxProgramThread(PVOID parameter)
 // The layer has started and calls this as its program: argv[0] is the Windows program's path as the kernel resolved it
 int wmain(int argc, wchar_t** argv)
 {
+	PhxInitializeSync();
+	PhxInitializeThreadPool();
 	PhxInitializeModules();
 	PhxInitializeHostExceptions();
 	PhxBuildEnvironment();

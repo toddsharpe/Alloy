@@ -496,3 +496,20 @@ PHXAPI DWORD GetTempPathW(DWORD size, wchar_t* buffer)
 	memcpy(buffer, path, sizeof(path));
 	return length;
 }
+
+// Alloy has one name for a file, so the long and the short form of a path that exists are the path itself
+PHXAPI DWORD GetLongPathNameW(const wchar_t* path, wchar_t* buffer, DWORD size)
+{
+	if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES)
+		return 0;
+	DWORD length = (DWORD)wcslen(path);
+	if (length >= size)
+		return length + 1;
+	memmove(buffer, path, ((size_t)length + 1) * sizeof(wchar_t));
+	return length;
+}
+
+PHXAPI DWORD GetShortPathNameW(const wchar_t* path, wchar_t* buffer, DWORD size)
+{
+	return GetLongPathNameW(path, buffer, size);
+}

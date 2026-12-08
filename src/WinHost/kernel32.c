@@ -202,3 +202,47 @@ PHXAPI DWORD GetThreadId(HANDLE thread)
 	LONG64 id = PhxSyscall1(PhxSysGetThreadId, thread);
 	return id < 0 ? 0 : (DWORD)id;
 }
+
+// A string from a module's resources (user32): the host reads no resources yet, so there is never one
+PHXAPI int LoadStringW(HMODULE module, UINT id, wchar_t* buffer, int size)
+{
+	(void)module;
+	(void)id;
+	if (buffer != NULL && size > 0)
+		buffer[0] = 0;
+	return 0;
+}
+
+#define PhxSystemLeapSecondInformation 206
+#define STATUS_INVALID_INFO_CLASS ((NTSTATUS)0xC0000003)
+#define STATUS_INFO_LENGTH_MISMATCH ((NTSTATUS)0xC0000004)
+
+// What ntdll is asked about the system by name: only whether leap seconds are on, which they are not
+PHXAPI NTSTATUS NtQuerySystemInformation(int information, PVOID buffer, ULONG length, ULONG* returned)
+{
+	if (information != PhxSystemLeapSecondInformation)
+		return STATUS_INVALID_INFO_CLASS;
+	if (returned != NULL)
+		*returned = 8;
+	if (length < 8)
+		return STATUS_INFO_LENGTH_MISMATCH;
+	memset(buffer, 0, 8);
+	return 0;
+}
+
+PHXAPI BOOL IsWow64Process2(HANDLE process, USHORT* processMachine, USHORT* nativeMachine)
+{
+	(void)process;
+	*processMachine = 0;
+	if (nativeMachine != NULL)
+		*nativeMachine = PhxMachineAmd64;
+	return TRUE;
+}
+
+// A thread's name is kept nowhere yet
+PHXAPI LONG SetThreadDescription(HANDLE thread, const wchar_t* description)
+{
+	(void)thread;
+	(void)description;
+	return 0;
+}

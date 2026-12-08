@@ -12,7 +12,9 @@ void* _AddressOfReturnAddress(void);
 unsigned char _BitScanReverse64(unsigned long* index, unsigned __int64 mask);
 unsigned char _BitScanForward64(unsigned long* index, unsigned __int64 mask);
 unsigned __int64 _umul128(unsigned __int64 a, unsigned __int64 b, unsigned __int64* high);
-#pragma intrinsic(_ReturnAddress, _AddressOfReturnAddress, _BitScanReverse64, _BitScanForward64, _umul128)
+__int64 _InterlockedExchange64(__int64 volatile* target, __int64 value);
+__int64 _InterlockedIncrement64(__int64 volatile* target);
+#pragma intrinsic(_ReturnAddress, _AddressOfReturnAddress, _BitScanReverse64, _BitScanForward64, _umul128, _InterlockedExchange64, _InterlockedIncrement64)
 
 // Strings (the layer's crt.c and crt_string.c)
 size_t strnlen(const char* text, size_t max);
@@ -41,6 +43,11 @@ int wcsncmp(const wchar_t* left, const wchar_t* right, size_t count);
 PHXAPI int _wcsicmp(const wchar_t* left, const wchar_t* right);
 PHXAPI int _wcsnicmp(const wchar_t* left, const wchar_t* right, size_t count);
 PHXAPI wchar_t* _wcsdup(const wchar_t* text);
+PHXAPI int isalpha(int c);
+PHXAPI int isdigit(int c);
+PHXAPI int isxdigit(int c);
+PHXAPI int isspace(int c);
+PHXAPI int iswspace(wint_t c);
 PHXAPI int tolower(int c);
 PHXAPI int toupper(int c);
 PHXAPI wint_t towlower(wint_t c);
@@ -90,6 +97,10 @@ void PhxUnlockStream(FILE* stream);
 size_t PhxStreamWrite(FILE* stream, const void* bytes, size_t count);
 void PhxStreamPrinted(FILE* stream);
 void PhxFlushStreams(void);
+int PhxStreamGet(FILE* stream);
+void PhxStreamUnget(FILE* stream, int value);
+int PhxStreamGetWide(FILE* stream);
+void PhxStreamUngetWide(FILE* stream, int value);
 PHXAPI int fputs(const char* text, FILE* stream);
 PHXAPI int fflush(FILE* stream);
 int __stdio_common_vsprintf(unsigned __int64 options, char* buffer, size_t count, const char* format, PVOID locale, va_list arguments);

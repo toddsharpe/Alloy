@@ -347,6 +347,29 @@ namespace Alloy.Kernel.Arch
 				case Syscall.WaitForMultiple:
 					return WaitForMultiple(process, frame->A0, frame->A1, frame->A2);
 
+				case Syscall.CreateSemaphore:
+					if ((long)frame->A1 <= 0 || frame->A0 > frame->A1)
+						return Error(SyscallError.InvalidArgument);
+					return process.Handles.Add(new KSemaphore((long)frame->A0, (long)frame->A1));
+
+				case Syscall.ReleaseSemaphore:
+				{
+					if (process.Handles.Get(frame->A0) is not KSemaphore semaphore)
+						return Error(SyscallError.InvalidHandle);
+					long previous = semaphore.Release((long)frame->A1);
+					return previous < 0 ? Error(SyscallError.InvalidArgument) : previous;
+				}
+
+				case Syscall.CreateMutex:
+					return process.Handles.Add(new KMutex(frame->A0 != 0 ? Scheduler.Current : null));
+
+				case Syscall.ReleaseMutex:
+				{
+					if (process.Handles.Get(frame->A0) is not KMutex mutex)
+						return Error(SyscallError.InvalidHandle);
+					return mutex.Release() ? 0 : Error(SyscallError.AccessDenied);
+				}
+
 				case Syscall.CreateSharedMemory:
 				{
 					if (frame->A0 == 0 || frame->A0 > 1UL << 30)
