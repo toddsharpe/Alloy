@@ -1,0 +1,5 @@
+
+HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion
+    CurrentMajorVersionNumber    REG_DWORD    0xa
+
+exit 0

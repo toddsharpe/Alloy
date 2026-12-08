@@ -1,0 +1,122 @@
+The operation completed successfully.
+
+The operation completed successfully.
+
+The operation completed successfully.
+
+The operation completed successfully.
+
+The operation completed successfully.
+
+The operation completed successfully.
+
+The operation completed successfully.
+
+The operation completed successfully.
+
+== the key
+
+HKEY_CURRENT_USER\Software\AlloyWinTest\Reg
+    text    REG_SZ    hello there
+    number    REG_DWORD    0x2a
+    big    REG_QWORD    0x11f71fb04cb
+    bytes    REG_BINARY    0102ABFF
+    many    REG_MULTI_SZ    one\0two\0three
+    expand    REG_EXPAND_SZ    %SystemRoot%\x
+    (Default)    REG_SZ    the default
+
+HKEY_CURRENT_USER\Software\AlloyWinTest\Reg\Sub
+== all below
+
+HKEY_CURRENT_USER\Software\AlloyWinTest\Reg
+    text    REG_SZ    hello there
+    number    REG_DWORD    0x2a
+    big    REG_QWORD    0x11f71fb04cb
+    bytes    REG_BINARY    0102ABFF
+    many    REG_MULTI_SZ    one\0two\0three
+    expand    REG_EXPAND_SZ    %SystemRoot%\x
+    (Default)    REG_SZ    the default
+
+HKEY_CURRENT_USER\Software\AlloyWinTest\Reg\Sub
+
+HKEY_CURRENT_USER\Software\AlloyWinTest\Reg\Sub\Deeper
+    inside    REG_SZ    value
+
+== one value
+
+HKEY_CURRENT_USER\Software\AlloyWinTest\Reg
+    number    REG_DWORD    0x2a
+
+
+HKEY_CURRENT_USER\Software\AlloyWinTest\Reg
+    (Default)    REG_SZ    the default
+
+
+
+ERROR: The system was unable to find the specified registry key or value.
+missing value: 1
+== search
+
+HKEY_CURRENT_USER\Software\AlloyWinTest\Reg
+    text    REG_SZ    hello there
+
+End of search: 1 match(es) found.
+
+HKEY_CURRENT_USER\Software\AlloyWinTest\Reg\Sub\Deeper
+    inside    REG_SZ    value
+
+End of search: 1 match(es) found.
+== copy and compare
+The operation completed successfully.
+
+
+Result Compared:  Identical
+The operation completed successfully.
+
+the same: 0
+The operation completed successfully.
+
+< Value: HKEY_CURRENT_USER\Software\AlloyWinTest\Reg  number REG_DWORD 0x2a
+> Value: HKEY_CURRENT_USER\Software\AlloyWinTest\RegCopy  number REG_DWORD 0x2b
+
+Result Compared:  Different
+The operation completed successfully.
+
+different: 2
+== export, delete, import
+The operation completed successfully.
+
+The operation completed successfully.
+
+ERROR: The system was unable to find the specified registry key or value.
+after delete: 1
+The operation completed successfully.
+
+
+HKEY_CURRENT_USER\Software\AlloyWinTest\Reg
+    text    REG_SZ    hello there
+    number    REG_DWORD    0x2a
+    big    REG_QWORD    0x11f71fb04cb
+    bytes    REG_BINARY    0102ABFF
+    many    REG_MULTI_SZ    one\0two\0three
+    expand    REG_EXPAND_SZ    %SystemRoot%\x
+    (Default)    REG_SZ    the default
+
+HKEY_CURRENT_USER\Software\AlloyWinTest\Reg\Sub
+
+HKEY_CURRENT_USER\Software\AlloyWinTest\Reg\Sub\Deeper
+    inside    REG_SZ    value
+
+== delete values
+The operation completed successfully.
+
+ERROR: The system was unable to find the specified registry key or value.
+again: 1
+The operation completed successfully.
+
+
+HKEY_CURRENT_USER\Software\AlloyWinTest\Reg\Sub
+The operation completed successfully.
+
+ERROR: The system was unable to find the specified registry key or value.
+exit 0

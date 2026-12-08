@@ -135,3 +135,10 @@ more_file: more.com corpus\fox.txt
 more_skip: cmd.exe /c "type corpus\fox.txt | more.com +2"
 cmd_assoc: cmd.exe /c "assoc .exe & assoc .cmd & assoc .alloynone"
 cmd_ftype: cmd.exe /c "ftype exefile & ftype batfile"
+# reg.exe, Windows' own tool for the registry: the keys every program finds, a key that is not there, its help, and data\reg.cmd, which adds values of each type, lists and searches them, copies and compares keys, and exports, deletes and imports them
+reg_version: reg.exe query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion" /v CurrentMajorVersionNumber
+reg_extensions: reg.exe query "HKLM\SOFTWARE\Microsoft\Command Processor" /v EnableExtensions
+reg_missing: reg.exe query HKCU\Software\AlloyWinTest\Nowhere
+reg_bad: reg.exe nosuch
+reg_help: reg.exe /?
+reg_script: cmd.exe /c data\reg.cmd
