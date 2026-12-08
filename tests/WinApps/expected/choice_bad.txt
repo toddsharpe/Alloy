@@ -1,0 +1,3 @@
+ERROR: Invalid syntax. Value expected for '/c'.
+Type "CHOICE /?" for usage.
+exit 255

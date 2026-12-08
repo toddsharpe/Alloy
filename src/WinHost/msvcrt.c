@@ -716,6 +716,17 @@ PHX_ALIAS(is_wctype, iswctype)
 // terminate under the name a C++ compiler gives it, which this DLL exports for start-up code built as C++
 __pragma(comment(linker, "/EXPORT:?terminate@@YAXXZ=terminate"))
 
+PHXAPI wchar_t* wcstok_s(wchar_t* text, const wchar_t* delimiters, wchar_t** context);
+
+// msvcrt's wcstok takes two arguments and keeps its place for the thread, where the UCRT's, which has the shared name, takes the place as a third: a program built for msvcrt leaves whatever was in that register, so it gets this one, under the name the loader looks for first
+wchar_t* PhxOldWideToken(wchar_t* text, const wchar_t* delimiters)
+{
+	static __declspec(thread) wchar_t* t_place;
+	return wcstok_s(text, delimiters, &t_place);
+}
+
+__pragma(comment(linker, "/EXPORT:msvcrt$wcstok=PhxOldWideToken"))
+
 // The same variables through the functions newer headers reach them by
 PHXAPI int* __p___mb_cur_max(void)
 {

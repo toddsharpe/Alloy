@@ -198,16 +198,6 @@ PHXAPI DWORD GetThreadId(HANDLE thread)
 	return id < 0 ? 0 : (DWORD)id;
 }
 
-// A string from a module's resources (user32): the host reads no resources yet, so there is never one
-PHXAPI int LoadStringW(HMODULE module, UINT id, wchar_t* buffer, int size)
-{
-	(void)module;
-	(void)id;
-	if (buffer != NULL && size > 0)
-		buffer[0] = 0;
-	return 0;
-}
-
 #define PhxSystemLeapSecondInformation 206
 #define STATUS_INVALID_INFO_CLASS ((NTSTATUS)0xC0000003)
 #define STATUS_INFO_LENGTH_MISMATCH ((NTSTATUS)0xC0000004)
@@ -360,67 +350,6 @@ PHXAPI void SetFileApisToOEM(void)
 
 PHXAPI void SetFileApisToANSI(void)
 {
-}
-
-// No file's version resource is read yet, so every file is one without
-PHXAPI DWORD GetFileVersionInfoSizeExW(DWORD flags, const wchar_t* file, DWORD* handle)
-{
-	(void)flags;
-	(void)file;
-	if (handle != NULL)
-		*handle = 0;
-	SetLastError(1813);
-	return 0;
-}
-
-PHXAPI DWORD GetFileVersionInfoSizeW(const wchar_t* file, DWORD* handle)
-{
-	return GetFileVersionInfoSizeExW(0, file, handle);
-}
-
-PHXAPI DWORD GetFileVersionInfoSizeA(const char* file, DWORD* handle)
-{
-	(void)file;
-	return GetFileVersionInfoSizeExW(0, NULL, handle);
-}
-
-PHXAPI BOOL GetFileVersionInfoExW(DWORD flags, const wchar_t* file, DWORD handle, DWORD size, PVOID data)
-{
-	(void)flags;
-	(void)file;
-	(void)handle;
-	(void)size;
-	(void)data;
-	SetLastError(1813);
-	return FALSE;
-}
-
-PHXAPI BOOL GetFileVersionInfoW(const wchar_t* file, DWORD handle, DWORD size, PVOID data)
-{
-	return GetFileVersionInfoExW(0, file, handle, size, data);
-}
-
-PHXAPI BOOL GetFileVersionInfoA(const char* file, DWORD handle, DWORD size, PVOID data)
-{
-	(void)file;
-	return GetFileVersionInfoExW(0, NULL, handle, size, data);
-}
-
-PHXAPI BOOL VerQueryValueW(const void* block, const wchar_t* subBlock, PVOID* buffer, UINT* length)
-{
-	(void)block;
-	(void)subBlock;
-	if (buffer != NULL)
-		*buffer = NULL;
-	if (length != NULL)
-		*length = 0;
-	return FALSE;
-}
-
-PHXAPI BOOL VerQueryValueA(const void* block, const char* subBlock, PVOID* buffer, UINT* length)
-{
-	(void)subBlock;
-	return VerQueryValueW(block, NULL, buffer, length);
 }
 
 PHXAPI NTSTATUS RtlVerifyVersionInfo(OSVERSIONINFOEXW* info, ULONG typeMask, ULONGLONG conditionMask)

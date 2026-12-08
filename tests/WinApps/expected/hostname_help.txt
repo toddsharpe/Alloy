@@ -1,0 +1,6 @@
+
+Prints the name of the current host.
+
+hostname
+
+exit 1

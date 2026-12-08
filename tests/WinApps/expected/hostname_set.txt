@@ -1,0 +1,3 @@
+sethostname: Use the Network Control Panel Applet to set hostname.
+hostname -s is not supported.
+exit 1

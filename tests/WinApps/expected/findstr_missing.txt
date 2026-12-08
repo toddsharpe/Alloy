@@ -1,0 +1,2 @@
+FINDSTR: Cannot open corpus\nosuch.txt
+exit 1

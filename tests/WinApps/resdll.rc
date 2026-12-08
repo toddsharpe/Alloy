@@ -1,0 +1,10 @@
+// A library that is nothing but resources, for res.exe to load as data
+#include "dllmsg.rc"
+
+LANGUAGE 9, 1
+STRINGTABLE
+BEGIN
+	7 "seven, from the library"
+END
+
+5 RCDATA BEGIN "five\0" END

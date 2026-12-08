@@ -6,6 +6,7 @@
 static PhxLock s_logLock;
 static char s_logLine[PhxLogLineMax];
 static size_t s_logLength;
+static BOOL s_logReturn;
 
 static void PhxLogFlushLocked(void)
 {
@@ -15,18 +16,21 @@ static void PhxLogFlushLocked(void)
 	s_logLength = 0;
 }
 
-// Whole lines go to the kernel log, as the user runtime's Console does; a carriage return is dropped since the log adds its own line ends
+// Whole lines go to the kernel log, as the user runtime's Console does, an empty one as an empty line. A line ends at a line feed, at a carriage return, or at the two together, which is how a reader of lines on Windows takes them, so a program that writes \r\r\n shows the empty line here that it shows there
 void PhxLogWrite(const char* bytes, size_t count)
 {
 	PhxLockAcquire(&s_logLock);
 	for (size_t i = 0; i < count; i++)
 	{
 		char c = bytes[i];
-		if (c == '\r')
+		BOOL afterReturn = s_logReturn;
+		s_logReturn = c == '\r';
+		if (c == '\n' && afterReturn)
 			continue;
-		if (c == '\n')
+		if (c == '\n' || c == '\r')
 		{
-			PhxLogFlushLocked();
+			PhxSyscall2(PhxSysDebugPrint, s_logLine, s_logLength);
+			s_logLength = 0;
 			continue;
 		}
 		if (s_logLength == PhxLogLineMax)

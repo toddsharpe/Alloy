@@ -5,6 +5,7 @@ crt.exe
 oldcrt.exe one "two words" data\*.sh "data\*.sh"
 files.exe
 text.exe
+res.exe
 proc.exe
 ports.exe
 seh.exe
@@ -74,3 +75,19 @@ findstr_none: findstr.exe zebra corpus\fox.txt
 sort_plain: sort.exe corpus\fox.txt
 sort_reverse: sort.exe /r corpus\fox.txt
 sort_column: sort.exe /+5 corpus\fox.txt
+# The same tools' own words, and three more of Windows' tools whose every word is in a language file (en-US\name.exe.mui) that build.ps1 copies with them
+findstr_missing: findstr.exe fox corpus\nosuch.txt
+findstr_help: findstr.exe /?
+sort_missing: sort.exe corpus\nosuch.txt
+sort_help: sort.exe /?
+where_found: where.exe /q corpus:fox.txt
+where_missing: where.exe corpus:nosuch.txt
+where_bad: where.exe /x
+where_help: where.exe /?
+choice_default: choice.exe /c yn /d y /t 0 /m "Carry on"
+choice_bad: choice.exe /c
+choice_help: choice.exe /?
+timeout_bad: timeout.exe /t
+timeout_help: timeout.exe /?
+hostname_set: hostname.exe -s
+hostname_help: hostname.exe /?

@@ -5,6 +5,7 @@
 #define FORMAT_MESSAGE_ALLOCATE_BUFFER 0x100
 #define FORMAT_MESSAGE_IGNORE_INSERTS 0x200
 #define FORMAT_MESSAGE_FROM_STRING 0x400
+#define FORMAT_MESSAGE_FROM_HMODULE 0x800
 #define FORMAT_MESSAGE_FROM_SYSTEM 0x1000
 #define FORMAT_MESSAGE_ARGUMENT_ARRAY 0x2000
 #define FORMAT_MESSAGE_MAX_WIDTH_MASK 0xFF
@@ -185,15 +186,21 @@ static void PhxExpand(PhxMessageText* text, const wchar_t* source, DWORD flags, 
 }
 
 // The finished text in a block the caller frees, or NULL with the error set when there is no such message
-static wchar_t* PhxBuildMessage(DWORD flags, const void* source, DWORD messageId, va_list* arguments, BOOL narrow)
+static wchar_t* PhxBuildMessage(DWORD flags, const void* source, DWORD messageId, DWORD languageId, va_list* arguments, BOOL narrow)
 {
 	PhxMessageText text = { NULL, 0, 0 };
 	wchar_t* pattern = NULL;
+	BOOL fromModule = FALSE;
 	if ((flags & FORMAT_MESSAGE_FROM_STRING) != 0 && source != NULL)
 	{
 		pattern = narrow ? PhxWideFromAnsi((const char*)source) : _wcsdup((const wchar_t*)source);
 	}
-	else if ((flags & FORMAT_MESSAGE_FROM_SYSTEM) != 0)
+	else if ((flags & FORMAT_MESSAGE_FROM_HMODULE) != 0)
+	{
+		pattern = PhxModuleMessage((HMODULE)source, messageId, languageId);
+		fromModule = pattern == NULL && (flags & FORMAT_MESSAGE_FROM_SYSTEM) == 0;
+	}
+	if (pattern == NULL && (flags & (FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_FROM_STRING)) == FORMAT_MESSAGE_FROM_SYSTEM)
 	{
 		for (size_t i = 0; i < sizeof(s_messages) / sizeof(s_messages[0]) && pattern == NULL; i++)
 		{
@@ -207,7 +214,8 @@ static wchar_t* PhxBuildMessage(DWORD flags, const void* source, DWORD messageId
 	}
 	if (pattern == NULL)
 	{
-		SetLastError(ERROR_MR_MID_NOT_FOUND);
+		if (!fromModule)
+			SetLastError(ERROR_MR_MID_NOT_FOUND);
 		return NULL;
 	}
 	// Without the array flag the inserts are a va_list, whose arguments on x64 are the same eight-byte slots an array has
@@ -220,8 +228,7 @@ static wchar_t* PhxBuildMessage(DWORD flags, const void* source, DWORD messageId
 
 DWORD FormatMessageW(DWORD flags, const void* source, DWORD messageId, DWORD languageId, wchar_t* buffer, DWORD size, va_list* arguments)
 {
-	(void)languageId;
-	wchar_t* text = PhxBuildMessage(flags, source, messageId, arguments, FALSE);
+	wchar_t* text = PhxBuildMessage(flags, source, messageId, languageId, arguments, FALSE);
 	if (text == NULL)
 		return 0;
 	DWORD length = (DWORD)wcslen(text);
@@ -247,8 +254,7 @@ DWORD FormatMessageW(DWORD flags, const void* source, DWORD messageId, DWORD lan
 
 PHXAPI DWORD FormatMessageA(DWORD flags, const void* source, DWORD messageId, DWORD languageId, char* buffer, DWORD size, va_list* arguments)
 {
-	(void)languageId;
-	wchar_t* text = PhxBuildMessage(flags, source, messageId, arguments, TRUE);
+	wchar_t* text = PhxBuildMessage(flags, source, messageId, languageId, arguments, TRUE);
 	if (text == NULL)
 		return 0;
 	char* bytes = PhxAnsiFromWide(text);

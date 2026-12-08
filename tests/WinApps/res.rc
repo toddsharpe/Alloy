@@ -1,0 +1,62 @@
+// The resources of res.exe: strings and data in several languages, a type and names that are text, a version block, and the message table mc.exe made
+#include "resmsg.rc"
+
+LANGUAGE 9, 1
+STRINGTABLE
+BEGIN
+	1 "first"
+	2 "The second string, with an insert: %s"
+	17 "in another block"
+	300 "three hundred"
+END
+
+LANGUAGE 7, 1
+STRINGTABLE
+BEGIN
+	1 "erste"
+	301 "dreihunderteins"
+	400 "nur deutsch"
+END
+
+LANGUAGE 9, 1
+10 RCDATA BEGIN "ten\0" END
+NOTES TEXTFILE BEGIN "notes by name\0" END
+20 TEXTFILE BEGIN "twenty\0" END
+MULTI RCDATA BEGIN "english\0" END
+
+LANGUAGE 7, 1
+MULTI RCDATA BEGIN "deutsch\0" END
+ONLYDE RCDATA BEGIN "nur deutsch\0" END
+
+LANGUAGE 0, 0
+PLAIN RCDATA BEGIN "neutral\0" END
+BOTH RCDATA BEGIN "neutre\0" END
+
+LANGUAGE 12, 1
+BOTH RCDATA BEGIN "francais\0" END
+
+LANGUAGE 9, 1
+1 VERSIONINFO
+FILEVERSION 1, 2, 3, 4
+PRODUCTVERSION 5, 6, 7, 8
+FILEFLAGSMASK 0x3FL
+FILEFLAGS 0L
+FILEOS 0x40004L
+FILETYPE 1L
+FILESUBTYPE 0L
+BEGIN
+	BLOCK "StringFileInfo"
+	BEGIN
+		BLOCK "040904b0"
+		BEGIN
+			VALUE "CompanyName", "Alloy Tests"
+			VALUE "FileDescription", "Resource test"
+			VALUE "FileVersion", "1.2.3.4"
+			VALUE "ProductName", "res"
+		END
+	END
+	BLOCK "VarFileInfo"
+	BEGIN
+		VALUE "Translation", 0x409, 1200
+	END
+END

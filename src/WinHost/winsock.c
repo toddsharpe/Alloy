@@ -2,12 +2,15 @@
 #include "host.h"
 #include "crt.h"
 
+#define WSAEFAULT 10014
 #define WSAENETDOWN 10050
 #define WSAVERNOTSUPPORTED 10092
 #define INVALID_SOCKET (~(SOCKET)0)
 #define SOCKET_ERROR (-1)
 
 typedef ULONG_PTR SOCKET;
+
+BOOL GetComputerNameW(wchar_t* buffer, DWORD* size);
 
 typedef struct
 {
@@ -106,4 +109,34 @@ PHXAPI BOOL WSAGetOverlappedResult(SOCKET socket, OVERLAPPED* overlapped, DWORD*
 	if (flags != NULL)
 		*flags = 0;
 	return GetOverlappedResultEx((HANDLE)socket, overlapped, bytes, wait ? INFINITE : 0, FALSE);
+}
+
+// The machine's name as Winsock gives it, which here is the computer's: enough for hostname.exe, and it needs no network
+PHXAPI int GetHostNameW(wchar_t* name, int size)
+{
+	DWORD length = size > 0 ? (DWORD)size : 0;
+	if (name == NULL || !GetComputerNameW(name, &length))
+	{
+		WSASetLastError(WSAEFAULT);
+		return SOCKET_ERROR;
+	}
+	return 0;
+}
+
+PHXAPI int gethostname(char* name, int size)
+{
+	wchar_t wide[256];
+	if (name == NULL || GetHostNameW(wide, 256) != 0 || WideCharToMultiByte(0, 0, wide, -1, name, size, NULL, NULL) == 0)
+	{
+		WSASetLastError(WSAEFAULT);
+		return SOCKET_ERROR;
+	}
+	return 0;
+}
+
+// The system's text for a Winsock error (mswsock), in a block LocalFree lets go, or NULL when it has none
+PHXAPI wchar_t* GetSocketErrorMessageW(int error)
+{
+	wchar_t* text = NULL;
+	return FormatMessageW(0x100 | 0x200 | 0x1000, NULL, (DWORD)error, 0, (wchar_t*)&text, 0, NULL) != 0 ? text : NULL;
 }
