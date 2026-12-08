@@ -1,0 +1,1 @@
+This file holds a fox too, but the .ignore file beside it leaves it out.

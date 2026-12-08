@@ -19,6 +19,7 @@ $programs = @(
 	@("hello_md.exe", "hello.c", "/MD"),
 	@("crt.exe", "crt.c", "/MD"),
 	@("files.exe", "files.c", "/MD"),
+	@("proc.exe", "proc.c", "/MD"),
 	@("seh.exe", "seh.c", "/MT"),
 	@("except.exe", "except.cpp", "/MT /EHsc"),
 	@("except_md.exe", "except.cpp", "/MD /EHsc"),
@@ -39,6 +40,8 @@ $lines += "dotnet publish aot\aot.csproj -c Release -p:IlcUseEnvironmentalTools=
 $lines += "copy /y `"$objects\aot\aot.exe`" `"$Output\aot.exe`" >nul"
 # Microsoft's C++ runtime DLLs go beside the programs that need them, as an installer would put them: the host loads them like any DLL a program brings
 $lines += "for %%f in (msvcp140.dll vcruntime140.dll vcruntime140_1.dll) do copy /y `"%VCToolsRedistDir%x64\Microsoft.VC143.CRT\%%f`" `"$Output\%%f`" >nul || exit /b 1"
+# The files the programs search and read go beside them, the same tree on Windows and on the VM
+$lines += "robocopy `"$PSScriptRoot\corpus`" `"$Output\corpus`" /mir /njh /njs /ndl /nfl /np >nul & if errorlevel 8 exit /b 1"
 $batch = Join-Path $objects "build.cmd"
 Set-Content -Path $batch -Value $lines -Encoding ascii
 & cmd.exe /c $batch

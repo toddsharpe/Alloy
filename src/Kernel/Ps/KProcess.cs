@@ -99,7 +99,7 @@ namespace Alloy.Kernel.Ps
 
 		// Loads a PE from the root file system and starts its first thread; null if the image is unusable
 		// It runs in domain when one is given and the image is domain-safe; an unsafe image gets its own address space, or null if the domain was required
-		public static KProcess Create(ReadOnlySpan<char> commandLine, ulong argument, ReadOnlySpan<char> currentDirectory, KObject stdInput = null, KObject stdOutput = null, KObject stdError = null, KDomain domain = null, bool required = false)
+		public static KProcess Create(ReadOnlySpan<char> commandLine, ulong argument, ReadOnlySpan<char> currentDirectory, KObject stdInput = null, KObject stdOutput = null, KObject stdError = null, KDomain domain = null, bool required = false, byte[] startData = null)
 		{
 			int space = commandLine.IndexOf(' ');
 			Span<char> resolved = stackalloc char[300];
@@ -109,12 +109,12 @@ namespace Alloy.Kernel.Ps
 			Span<char> hostLine = stackalloc char[pathLength + arguments.Length];
 			resolved.Slice(0, pathLength).CopyTo(hostLine);
 			arguments.CopyTo(hostLine.Slice(pathLength));
-			KProcess process = CreateFrom(resolved.Slice(0, pathLength), data, windows ? hostLine : commandLine, argument, currentDirectory, stdInput, stdOutput, stdError, windows ? null : domain, required && !windows);
+			KProcess process = CreateFrom(resolved.Slice(0, pathLength), data, windows ? hostLine : commandLine, argument, currentDirectory, stdInput, stdOutput, stdError, windows ? null : domain, required && !windows, startData);
 			Heap.Free(data);
 			return process;
 		}
 
-		private static unsafe KProcess CreateFrom(ReadOnlySpan<char> path, ReadOnlySpan<byte> file, ReadOnlySpan<char> commandLine, ulong argument, ReadOnlySpan<char> currentDirectory, KObject stdInput, KObject stdOutput, KObject stdError, KDomain domain, bool required)
+		private static unsafe KProcess CreateFrom(ReadOnlySpan<char> path, ReadOnlySpan<byte> file, ReadOnlySpan<char> commandLine, ulong argument, ReadOnlySpan<char> currentDirectory, KObject stdInput, KObject stdOutput, KObject stdError, KDomain domain, bool required, byte[] startData)
 		{
 			if (!PeImage.TryParse(file, out PeImage pe) || pe.Machine != PeImage.MachineAmd64 || pe.ImageBase < AddressSpace.UserStart || pe.ImageBase + pe.SizeOfImage > AddressSpace.UserEnd)
 				return null;
@@ -146,7 +146,7 @@ namespace Alloy.Kernel.Ps
 			process.CurrentDirectory = new string(currentDirectory);
 			process.DomainSafe = pe.IsDomainSafe;
 			process._stackSize = Math.Max(AlignUp(pe.SizeOfStackReserve, Memory.AllocationGranularity), MinimumStack);
-			if (!process.LoadImage(in pe) || !process.CreateProcessBlock(commandLine, stdInput, stdOutput, stdError)
+			if (!process.LoadImage(in pe) || !process.CreateProcessBlock(commandLine, stdInput, stdOutput, stdError, startData)
 				|| process.StartThread(process._imageBase + pe.EntryPoint, argument, 0, false) == null)
 			{
 				process.Handles.CloseAll();
@@ -335,12 +335,29 @@ namespace Alloy.Kernel.Ps
 		}
 
 		// The PEB: the image base where Windows keeps it, then Alloy's parameters (standard handles, now the child's own, and the command line)
-		private bool CreateProcessBlock(ReadOnlySpan<char> commandLine, KObject stdInput, KObject stdOutput, KObject stdError)
+		private bool CreateProcessBlock(ReadOnlySpan<char> commandLine, KObject stdInput, KObject stdOutput, KObject stdError, byte[] startData)
 		{
 			Peb = Space.Reserve(0, MemoryLayout.PageSize, Memory.ReadWrite, RegionKind.Private, this);
 			if (Peb == 0 || !Space.Commit(this, Peb, MemoryLayout.PageSize, Memory.ReadWrite) || !Space.TryTranslate(Peb, out ulong physical))
 				return false;
 			Span<byte> block = PhysicalMemory.Window(physical, MemoryLayout.PageSize);
+			// The parent's start data gets pages of the child's own, written a page at a time through the physical window
+			if (startData != null)
+			{
+				ulong size = AlignUp((ulong)startData.Length, MemoryLayout.PageSize);
+				ulong address = Space.Reserve(0, size, Memory.ReadWrite, RegionKind.Private, this);
+				if (address == 0 || !Space.Commit(this, address, size, Memory.ReadWrite))
+					return false;
+				for (int offset = 0; offset < startData.Length; offset += (int)MemoryLayout.PageSize)
+				{
+					if (!Space.TryTranslate(address + (ulong)offset, out ulong page))
+						return false;
+					int count = Math.Min(startData.Length - offset, (int)MemoryLayout.PageSize);
+					startData.AsSpan(offset, count).CopyTo(PhysicalMemory.Window(page, MemoryLayout.PageSize));
+				}
+				BinaryPrimitives.WriteUInt64LittleEndian(block.Slice(Abi.Peb.StartData), address);
+				BinaryPrimitives.WriteUInt64LittleEndian(block.Slice(Abi.Peb.StartDataLength), (ulong)startData.Length);
+			}
 			BinaryPrimitives.WriteUInt64LittleEndian(block.Slice(Abi.Peb.ImageBase), _imageBase);
 			BinaryPrimitives.WriteUInt64LittleEndian(block.Slice(Abi.Peb.StdInput), stdInput == null ? 0 : (ulong)Handles.Add(stdInput));
 			BinaryPrimitives.WriteUInt64LittleEndian(block.Slice(Abi.Peb.StdOutput), stdOutput == null ? 0 : (ulong)Handles.Add(stdOutput));

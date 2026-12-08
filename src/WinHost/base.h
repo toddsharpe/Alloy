@@ -23,6 +23,13 @@
 #define TerminateProcess PhxBaseTerminateProcess
 #define CreateThread PhxBaseCreateThread
 #define CloseHandle PhxBaseCloseHandle
+#define DuplicateHandle PhxBaseDuplicateHandle
+#define ReadFile PhxBaseReadFile
+#define WriteFile PhxBaseWriteFile
+#define SleepEx PhxBaseSleepEx
+#define WaitForSingleObjectEx PhxBaseWaitForSingleObjectEx
+#define WaitForMultipleObjectsEx PhxBaseWaitForMultipleObjectsEx
+#define GetConsoleMode PhxBaseGetConsoleMode
 #define GetFileType PhxBaseGetFileType
 #define FormatMessageW PhxBaseFormatMessageW
 #define CreateEventW PhxBaseCreateEventW

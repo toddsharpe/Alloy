@@ -1,0 +1,6 @@
+corpus\fox.txt:2
+corpus\long.txt:2000
+corpus\notes\todo.md:3
+corpus\src\lib.c:1
+corpus\src\main.rs:2
+exit 0

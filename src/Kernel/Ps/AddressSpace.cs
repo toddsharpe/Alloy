@@ -316,6 +316,9 @@ namespace Alloy.Kernel.Ps
 			Region region = Find(start);
 			if (region == null || region.Owner != owner || end > region.Base + region.Size || region.Kind == RegionKind.Mapped)
 				return false;
+			// More than memory could ever hold is refused before a page is taken, not after every free page has been
+			if ((end - start) / MemoryLayout.PageSize > PhysicalMemory.FreePages + region.CommittedPages)
+				return false;
 			bool changed = false;
 			for (ulong page = start; page < end; page += MemoryLayout.PageSize)
 			{

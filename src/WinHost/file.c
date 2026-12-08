@@ -35,30 +35,6 @@
 #define PhxFindMagic 0x444E4946
 #define PhxFileTime 134116992000000000ull
 
-typedef struct
-{
-	DWORD dwFileAttributes;
-	FILETIME ftCreationTime;
-	FILETIME ftLastAccessTime;
-	FILETIME ftLastWriteTime;
-	DWORD nFileSizeHigh;
-	DWORD nFileSizeLow;
-	DWORD dwReserved0;
-	DWORD dwReserved1;
-	wchar_t cFileName[MAX_PATH];
-	wchar_t cAlternateFileName[14];
-} WIN32_FIND_DATAW;
-
-typedef struct
-{
-	DWORD dwFileAttributes;
-	FILETIME ftCreationTime;
-	FILETIME ftLastAccessTime;
-	FILETIME ftLastWriteTime;
-	DWORD nFileSizeHigh;
-	DWORD nFileSizeLow;
-} WIN32_FILE_ATTRIBUTE_DATA;
-
 // A FindFirstFile handle: the whole directory read at once, and the pattern its names are held against
 typedef struct
 {
@@ -103,6 +79,9 @@ PHXAPI HANDLE CreateFileW(const wchar_t* name, DWORD access, DWORD share, PVOID 
 {
 	(void)security;
 	(void)template;
+	const wchar_t* pipeName = PhxPipeName(name);
+	if (pipeName != NULL)
+		return PhxOpenNamedPipe(pipeName, flags);
 	char path[MAX_PATH];
 	int length = PhxPathToAlloy(name, path, sizeof(path));
 	if (length <= 0)
