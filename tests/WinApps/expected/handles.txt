@@ -1,0 +1,28 @@
+event: made, low bits 0
+mutex: made, low bits 0
+semaphore: made, low bits 0
+file: made, low bits 0
+mapping: made, low bits 0
+pipe to read: made, low bits 0
+pipe to write: made, low bits 0
+thread: made, low bits 0
+this process: made, low bits 0
+duplicate: made, low bits 0
+standard output: made, low bits 0
+set through bit 1: 1
+wait on the handle itself: 0
+wait through bit 2: 0
+reset through both: 1
+wait after: 258
+thread through bit 1: 0
+write through bit 2: 1 4
+read through bit 1: 1 4 pipe
+file through both: 1 3 The
+close through both: 1
+close again: 0
+child: made, low bits 0
+its thread: made, low bits 0
+wait through bit 1: 0
+exit code through bit 2: 1 3
+close through bit 1: 1
+exit 0

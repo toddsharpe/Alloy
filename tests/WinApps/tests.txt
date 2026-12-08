@@ -142,3 +142,5 @@ reg_missing: reg.exe query HKCU\Software\AlloyWinTest\Nowhere
 reg_bad: reg.exe nosuch
 reg_help: reg.exe /?
 reg_script: cmd.exe /c data\reg.cmd
+# Handles are multiples of four, their two low bits the program's own to keep flags in, as a command interpreter does with the handle of a program it started
+handles.exe
