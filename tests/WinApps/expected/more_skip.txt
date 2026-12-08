@@ -1,0 +1,4 @@
+Foxes are not matched by a whole-word search for fox.
+The fox returns on line four.
+
+exit 0

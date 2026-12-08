@@ -24,6 +24,7 @@ $programs = @(
 	@("res.exe", "res.c `"$objects\res.res`" user32.lib version.lib", "/MD"),
 	@("proc.exe", "proc.c", "/MD"),
 	@("shell.exe", "shell.c", "/MD"),
+	@("registry.exe", "registry.c advapi32.lib", "/MD"),
 	@("ports.exe", "ports.c ws2_32.lib", "/MD"),
 	@("seh.exe", "seh.c", "/MT"),
 	@("except.exe", "except.cpp", "/MT /EHsc"),

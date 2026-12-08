@@ -190,15 +190,6 @@ PHXAPI BOOL QueryFullProcessImageNameW(HANDLE process, DWORD flags, wchar_t* nam
 	return TRUE;
 }
 
-PHXAPI LONG RegDeleteKeyExW(HKEY key, const wchar_t* subKey, DWORD access, DWORD reserved)
-{
-	(void)key;
-	(void)subKey;
-	(void)access;
-	(void)reserved;
-	return ERROR_FILE_NOT_FOUND;
-}
-
 // The Windows Runtime is not here to start; a program that only starts it on its way to something else is told it did
 PHXAPI LONG RoInitialize(int type)
 {

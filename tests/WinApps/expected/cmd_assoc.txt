@@ -1,0 +1,4 @@
+.exe=exefile
+.cmd=cmdfile
+File association not found for extension .alloynone
+exit 1

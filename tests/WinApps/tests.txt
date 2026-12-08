@@ -129,3 +129,9 @@ attrib_missing: attrib.exe corpus\nosuch.txt
 comp_same: comp.exe /m corpus\fox.txt corpus\fox.txt
 comp_differ: comp.exe /m /a data\tidy.sh data\case.sh
 cmd_dots: cmd.exe /c "dir /a:d corpus | findstr.exe DIR | find.exe /c /v """
+registry.exe
+# What the registry lets them do: more.com takes arguments once it reads that command extensions are on, and assoc and ftype tell what the registry says of file types
+more_file: more.com corpus\fox.txt
+more_skip: cmd.exe /c "type corpus\fox.txt | more.com +2"
+cmd_assoc: cmd.exe /c "assoc .exe & assoc .cmd & assoc .alloynone"
+cmd_ftype: cmd.exe /c "ftype exefile & ftype batfile"

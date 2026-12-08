@@ -274,6 +274,7 @@ PHXAPI BOOL GetOverlappedResultEx(HANDLE file, OVERLAPPED* overlapped, DWORD* by
 void PhxPostCompletion(HANDLE file, OVERLAPPED* overlapped, DWORD bytes, BOOL atOnce);
 void PhxPortHandleClosing(HANDLE handle);
 void PhxInitializeSnapshots(void);
+void PhxInitializeRegistry(void);
 void PhxSnapshotHandleClosing(HANDLE handle);
 BOOL PhxCloseSection(HANDLE handle, BOOL* result);
 BOOL PhxDuplicateSection(HANDLE source, HANDLE duplicate);
