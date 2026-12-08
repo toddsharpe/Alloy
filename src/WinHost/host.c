@@ -523,6 +523,7 @@ int wmain(int argc, wchar_t** argv)
 
 	PhxBuildProcessBlock(path);
 	PhxInitializeRuntime();
+	PhxInitializeOldRuntime();
 
 	// The first thread's stack is the host's megabyte; a program that asks for more starts on a thread with what it asked for
 	const PhxNtHeaders* headers = PhxImageHeaders(program->Base);

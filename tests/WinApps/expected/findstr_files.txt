@@ -1,0 +1,2 @@
+corpus\long.txt
+exit 0

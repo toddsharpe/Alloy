@@ -45,33 +45,48 @@
 HANDLE CreateFileW(const wchar_t* name, DWORD access, DWORD share, PVOID security, DWORD disposition, DWORD flags, HANDLE template);
 BOOL SetFilePointerEx(HANDLE file, LONGLONG distance, LONGLONG* position, DWORD method);
 BOOL GetFileSizeEx(HANDLE file, LONGLONG* size);
+PHXAPI BOOL SetEndOfFile(HANDLE file);
 BOOL DeleteFileW(const wchar_t* name);
 BOOL MoveFileExW(const wchar_t* from, const wchar_t* to, DWORD flags);
 
-struct PhxStream
+// What a stream keeps beyond the part old programs can see
+typedef struct
 {
 	DWORD Flags;
-	int Descriptor;
 	BYTE* Buffer;
 	size_t Capacity;
 	size_t Count;
 	size_t Position;
 	BYTE Pushed[4];
 	int PushedCount;
-	char* SharedBase;
+	CRITICAL_SECTION Lock;
+} PhxStreamState;
+
+// A stream begins as msvcrt.dll's FILE does: 48 bytes, which old programs index __iob_func() by and whose fields their getc, putc, feof, ferror and fileno macros read. The buffer they see is always empty, so each such read and write comes through _filbuf and _flsbuf, and msvcp140's through the stream's own calls
+struct PhxStream
+{
 	char* SharedNext;
 	int SharedCount;
-	CRITICAL_SECTION Lock;
+	char* SharedBase;
+	int OldFlags;
+	int Descriptor;
+	int OldCharacter;
+	int OldBufferSize;
+	PhxStreamState* State;
 };
+
+typedef char PhxStreamIsOldSize[sizeof(struct PhxStream) == 48 ? 1 : -1];
 
 typedef struct { HANDLE Handle; DWORD Flags; } PhxDescriptor;
 
-static FILE s_standard[3];
+// msvcrt.dll exports the three standard streams as this table, and the two modes below as variables
+PHXAPI FILE _iob[3];
+static PhxStreamState s_standardState[3];
 static FILE* s_streams[PhxMaxStreams];
 static PhxDescriptor s_descriptors[PhxMaxDescriptors];
 static CRITICAL_SECTION s_tableLock;
-static int s_defaultMode = _O_TEXT;
-static int s_commitMode;
+PHXAPI int _fmode;
+PHXAPI int _commode;
 
 static HANDLE PhxDescriptorHandle(int descriptor)
 {
@@ -106,27 +121,31 @@ void PhxInitializeStreams(void)
 	InitializeCriticalSection(&s_tableLock);
 	for (int i = 0; i < 3; i++)
 	{
-		FILE* stream = &s_standard[i];
+		FILE* stream = &_iob[i];
+		stream->State = &s_standardState[i];
 		s_descriptors[i].Flags = PhxDescriptorOpen | PhxDescriptorText;
-		stream->Flags = PhxStreamOpen | PhxStreamText | PhxStreamStatic | (i == 0 ? PhxStreamCanRead : PhxStreamCanWrite);
+		stream->State->Flags = PhxStreamOpen | PhxStreamText | PhxStreamStatic | (i == 0 ? PhxStreamCanRead : PhxStreamCanWrite);
 		if (i == 2)
-			stream->Flags |= PhxStreamUnbuffered;
+			stream->State->Flags |= PhxStreamUnbuffered;
 		else if (i == 1 && GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) == FILE_TYPE_CHAR)
-			stream->Flags |= PhxStreamDevice;
+			stream->State->Flags |= PhxStreamDevice;
 		stream->Descriptor = i;
-		InitializeCriticalSection(&stream->Lock);
+		InitializeCriticalSection(&stream->State->Lock);
 		s_streams[i] = stream;
 	}
 }
 
 void PhxLockStream(FILE* stream)
 {
-	EnterCriticalSection(&stream->Lock);
+	EnterCriticalSection(&stream->State->Lock);
 }
 
+// The end of file and error marks are also kept where old programs' feof and ferror macros look, under msvcrt's own bit values
 void PhxUnlockStream(FILE* stream)
 {
-	LeaveCriticalSection(&stream->Lock);
+	stream->OldFlags = (int)(stream->State->Flags & (PhxStreamEof | PhxStreamError));
+	stream->SharedCount = 0;
+	LeaveCriticalSection(&stream->State->Lock);
 }
 
 static BOOL PhxWriteAll(FILE* stream, const BYTE* bytes, size_t count)
@@ -137,7 +156,7 @@ static BOOL PhxWriteAll(FILE* stream, const BYTE* bytes, size_t count)
 		DWORD written = 0;
 		if (!WriteFile(handle, bytes, count > 0x40000000 ? 0x40000000 : (DWORD)count, &written, NULL) || written == 0)
 		{
-			stream->Flags |= PhxStreamError;
+			stream->State->Flags |= PhxStreamError;
 			return FALSE;
 		}
 		bytes += written;
@@ -149,64 +168,64 @@ static BOOL PhxWriteAll(FILE* stream, const BYTE* bytes, size_t count)
 static int PhxFlushLocked(FILE* stream)
 {
 	int result = 0;
-	if ((stream->Flags & PhxStreamWriting) != 0 && stream->Count > 0 && !PhxWriteAll(stream, stream->Buffer, stream->Count))
+	if ((stream->State->Flags & PhxStreamWriting) != 0 && stream->State->Count > 0 && !PhxWriteAll(stream, stream->State->Buffer, stream->State->Count))
 		result = EOF;
-	if ((stream->Flags & PhxStreamWriting) != 0)
-		stream->Count = 0;
-	stream->Flags &= ~PhxStreamWriting;
+	if ((stream->State->Flags & PhxStreamWriting) != 0)
+		stream->State->Count = 0;
+	stream->State->Flags &= ~PhxStreamWriting;
 	return result;
 }
 
 static void PhxEnsureBuffer(FILE* stream)
 {
-	if (stream->Buffer != NULL)
+	if (stream->State->Buffer != NULL)
 		return;
-	stream->Buffer = (BYTE*)malloc(PhxBufferSize);
-	stream->Capacity = PhxBufferSize;
-	stream->Flags |= PhxStreamOwnsBuffer;
+	stream->State->Buffer = (BYTE*)malloc(PhxBufferSize);
+	stream->State->Capacity = PhxBufferSize;
+	stream->State->Flags |= PhxStreamOwnsBuffer;
 }
 
 // Unread input is given back to the file so the position is where the program thinks it is
 static void PhxDropInput(FILE* stream)
 {
-	if ((stream->Flags & PhxStreamWriting) == 0 && stream->Position < stream->Count)
-		SetFilePointerEx(PhxDescriptorHandle(stream->Descriptor), -(LONGLONG)(stream->Count - stream->Position), NULL, 1);
-	if ((stream->Flags & PhxStreamWriting) == 0)
+	if ((stream->State->Flags & PhxStreamWriting) == 0 && stream->State->Position < stream->State->Count)
+		SetFilePointerEx(PhxDescriptorHandle(stream->Descriptor), -(LONGLONG)(stream->State->Count - stream->State->Position), NULL, 1);
+	if ((stream->State->Flags & PhxStreamWriting) == 0)
 	{
-		stream->Count = 0;
-		stream->Position = 0;
+		stream->State->Count = 0;
+		stream->State->Position = 0;
 	}
-	stream->PushedCount = 0;
+	stream->State->PushedCount = 0;
 }
 
 static void PhxPutByte(FILE* stream, BYTE value)
 {
-	if (stream->Count == stream->Capacity)
+	if (stream->State->Count == stream->State->Capacity)
 	{
-		PhxWriteAll(stream, stream->Buffer, stream->Count);
-		stream->Count = 0;
+		PhxWriteAll(stream, stream->State->Buffer, stream->State->Count);
+		stream->State->Count = 0;
 	}
-	stream->Buffer[stream->Count++] = value;
+	stream->State->Buffer[stream->State->Count++] = value;
 }
 
 // The caller holds the lock; text mode writes a line feed as carriage return and line feed
 size_t PhxStreamWrite(FILE* stream, const void* bytes, size_t count)
 {
-	if ((stream->Flags & PhxStreamCanWrite) == 0)
+	if ((stream->State->Flags & PhxStreamCanWrite) == 0)
 	{
-		stream->Flags |= PhxStreamError;
+		stream->State->Flags |= PhxStreamError;
 		errno = EBADF;
 		return 0;
 	}
 	PhxEnsureBuffer(stream);
-	if ((stream->Flags & PhxStreamWriting) == 0)
+	if ((stream->State->Flags & PhxStreamWriting) == 0)
 	{
 		PhxDropInput(stream);
-		stream->Flags |= PhxStreamWriting;
+		stream->State->Flags |= PhxStreamWriting;
 	}
 	const BYTE* source = (const BYTE*)bytes;
 	BOOL newline = FALSE;
-	if ((stream->Flags & PhxStreamText) != 0)
+	if ((stream->State->Flags & PhxStreamText) != 0)
 	{
 		for (size_t i = 0; i < count; i++)
 		{
@@ -223,28 +242,28 @@ size_t PhxStreamWrite(FILE* stream, const void* bytes, size_t count)
 		size_t done = 0;
 		while (done < count)
 		{
-			if (stream->Count == stream->Capacity)
+			if (stream->State->Count == stream->State->Capacity)
 			{
-				PhxWriteAll(stream, stream->Buffer, stream->Count);
-				stream->Count = 0;
+				PhxWriteAll(stream, stream->State->Buffer, stream->State->Count);
+				stream->State->Count = 0;
 			}
-			size_t room = stream->Capacity - stream->Count;
+			size_t room = stream->State->Capacity - stream->State->Count;
 			size_t chunk = count - done < room ? count - done : room;
-			memcpy(stream->Buffer + stream->Count, source + done, chunk);
-			stream->Count += chunk;
+			memcpy(stream->State->Buffer + stream->State->Count, source + done, chunk);
+			stream->State->Count += chunk;
 			done += chunk;
 		}
-		newline = (stream->Flags & PhxStreamLine) != 0 && memchr(bytes, '\n', count) != NULL;
+		newline = (stream->State->Flags & PhxStreamLine) != 0 && memchr(bytes, '\n', count) != NULL;
 	}
-	if ((stream->Flags & PhxStreamUnbuffered) != 0 || ((stream->Flags & PhxStreamLine) != 0 && newline))
+	if ((stream->State->Flags & PhxStreamUnbuffered) != 0 || ((stream->State->Flags & PhxStreamLine) != 0 && newline))
 		PhxFlushLocked(stream);
-	return (stream->Flags & PhxStreamError) != 0 ? 0 : count;
+	return (stream->State->Flags & PhxStreamError) != 0 ? 0 : count;
 }
 
 // The end of one output call: a device shows what was written now, not when the buffer fills
 void PhxStreamPrinted(FILE* stream)
 {
-	if ((stream->Flags & PhxStreamDevice) != 0)
+	if ((stream->State->Flags & PhxStreamDevice) != 0)
 		PhxFlushLocked(stream);
 }
 
@@ -253,77 +272,77 @@ void PhxFlushStreams(void)
 	for (int i = 0; i < PhxMaxStreams; i++)
 	{
 		FILE* stream = s_streams[i];
-		if (stream == NULL || (stream->Flags & PhxStreamOpen) == 0 || !TryEnterCriticalSection(&stream->Lock))
+		if (stream == NULL || (stream->State->Flags & PhxStreamOpen) == 0 || !TryEnterCriticalSection(&stream->State->Lock))
 			continue;
 		PhxFlushLocked(stream);
-		LeaveCriticalSection(&stream->Lock);
+		LeaveCriticalSection(&stream->State->Lock);
 	}
 }
 
 // Fills the input buffer; a prompt waiting in standard output goes out first
 static BOOL PhxFill(FILE* stream)
 {
-	if ((stream->Flags & PhxStreamCanRead) == 0)
+	if ((stream->State->Flags & PhxStreamCanRead) == 0)
 	{
-		stream->Flags |= PhxStreamError;
+		stream->State->Flags |= PhxStreamError;
 		errno = EBADF;
 		return FALSE;
 	}
 	PhxEnsureBuffer(stream);
 	PhxFlushLocked(stream);
-	if (stream == &s_standard[0] && TryEnterCriticalSection(&s_standard[1].Lock))
+	if (stream == &_iob[0] && TryEnterCriticalSection(&_iob[1].State->Lock))
 	{
-		PhxFlushLocked(&s_standard[1]);
-		LeaveCriticalSection(&s_standard[1].Lock);
+		PhxFlushLocked(&_iob[1]);
+		LeaveCriticalSection(&_iob[1].State->Lock);
 	}
 	DWORD read = 0;
-	stream->Count = 0;
-	stream->Position = 0;
-	if (!ReadFile(PhxDescriptorHandle(stream->Descriptor), stream->Buffer, (DWORD)stream->Capacity, &read, NULL) && GetLastError() != 109)
+	stream->State->Count = 0;
+	stream->State->Position = 0;
+	if (!ReadFile(PhxDescriptorHandle(stream->Descriptor), stream->State->Buffer, (DWORD)stream->State->Capacity, &read, NULL) && GetLastError() != 109)
 	{
-		stream->Flags |= PhxStreamError;
+		stream->State->Flags |= PhxStreamError;
 		return FALSE;
 	}
 	if (read == 0)
 	{
-		stream->Flags |= PhxStreamEof;
+		stream->State->Flags |= PhxStreamEof;
 		return FALSE;
 	}
-	stream->Count = read;
+	stream->State->Count = read;
 	return TRUE;
 }
 
 static int PhxRawByte(FILE* stream)
 {
-	if ((stream->Flags & PhxStreamWriting) != 0 || stream->Position >= stream->Count)
+	if ((stream->State->Flags & PhxStreamWriting) != 0 || stream->State->Position >= stream->State->Count)
 	{
 		if (!PhxFill(stream))
 			return EOF;
 	}
-	return stream->Buffer[stream->Position++];
+	return stream->State->Buffer[stream->State->Position++];
 }
 
 // Text mode reads carriage return and line feed as a line feed; a carriage return alone stays
 static int PhxGetByte(FILE* stream)
 {
-	if (stream->PushedCount > 0)
-		return stream->Pushed[--stream->PushedCount];
+	if (stream->State->PushedCount > 0)
+		return stream->State->Pushed[--stream->State->PushedCount];
 	int value = PhxRawByte(stream);
-	if (value != '\r' || (stream->Flags & PhxStreamText) == 0)
+	if (value != '\r' || (stream->State->Flags & PhxStreamText) == 0)
 		return value;
 	int next = PhxRawByte(stream);
 	if (next == '\n')
 		return '\n';
 	if (next != EOF)
-		stream->Position--;
+		stream->State->Position--;
 	else
-		stream->Flags &= ~PhxStreamEof;
+		stream->State->Flags &= ~PhxStreamEof;
 	return '\r';
 }
 
 PHXAPI FILE* __acrt_iob_func(unsigned index)
 {
-	return index < 3 ? &s_standard[index] : NULL;
+	return index < 3 ? &_iob[index] : NULL;
 }
 
 PHXAPI int fflush(FILE* stream)
@@ -362,7 +381,7 @@ PHXAPI int fputs(const char* text, FILE* stream)
 
 PHXAPI int puts(const char* text)
 {
-	FILE* stream = &s_standard[1];
+	FILE* stream = &_iob[1];
 	size_t length = strlen(text);
 	PhxLockStream(stream);
 	size_t written = PhxStreamWrite(stream, text, length) + PhxStreamWrite(stream, "\n", 1);
@@ -388,12 +407,12 @@ PHXAPI int putc(int value, FILE* stream)
 
 PHXAPI int putchar(int value)
 {
-	return fputc(value, &s_standard[1]);
+	return fputc(value, &_iob[1]);
 }
 
 PHXAPI int _fputchar(int value)
 {
-	return fputc(value, &s_standard[1]);
+	return fputc(value, &_iob[1]);
 }
 
 PHXAPI wint_t fputwc(wchar_t value, FILE* stream)
@@ -414,7 +433,7 @@ PHXAPI wint_t putwc(wchar_t value, FILE* stream)
 
 PHXAPI wint_t putwchar(wchar_t value)
 {
-	return fputwc(value, &s_standard[1]);
+	return fputwc(value, &_iob[1]);
 }
 
 PHXAPI int fputws(const wchar_t* text, FILE* stream)
@@ -427,8 +446,8 @@ PHXAPI int fputws(const wchar_t* text, FILE* stream)
 
 PHXAPI int _putws(const wchar_t* text)
 {
-	int result = fputws(text, &s_standard[1]);
-	return result == EOF ? EOF : fputc('\n', &s_standard[1]) == EOF ? EOF : 0;
+	int result = fputws(text, &_iob[1]);
+	return result == EOF ? EOF : fputc('\n', &_iob[1]) == EOF ? EOF : 0;
 }
 
 PHXAPI int fgetc(FILE* stream)
@@ -446,12 +465,24 @@ PHXAPI int getc(FILE* stream)
 
 PHXAPI int getchar(void)
 {
-	return fgetc(&s_standard[0]);
+	return fgetc(&_iob[0]);
 }
 
 PHXAPI int _fgetchar(void)
 {
-	return fgetc(&s_standard[0]);
+	return fgetc(&_iob[0]);
+}
+
+// A character given back that is the one last read is un-read where it lies in the buffer, so the position a program then asks for is the true one; a line feed that was a pair in a text stream goes back over both bytes
+static BOOL PhxStepBack(FILE* stream, int value)
+{
+	PhxStreamState* state = stream->State;
+	if (state->PushedCount != 0 || (state->Flags & PhxStreamWriting) != 0 || state->Position == 0 || state->Position > state->Count || state->Buffer[state->Position - 1] != (BYTE)value)
+		return FALSE;
+	if (value == '\n' && (state->Flags & PhxStreamText) != 0 && state->Position >= 2 && state->Buffer[state->Position - 2] == '\r')
+		state->Position--;
+	state->Position--;
+	return TRUE;
 }
 
 PHXAPI int ungetc(int value, FILE* stream)
@@ -460,12 +491,15 @@ PHXAPI int ungetc(int value, FILE* stream)
 		return EOF;
 	PhxLockStream(stream);
 	int result = EOF;
-	if (stream->PushedCount < (int)sizeof(stream->Pushed))
+	if (PhxStepBack(stream, (BYTE)value))
+		result = (BYTE)value;
+	else if (stream->State->PushedCount < (int)sizeof(stream->State->Pushed))
 	{
-		stream->Pushed[stream->PushedCount++] = (BYTE)value;
-		stream->Flags &= ~PhxStreamEof;
+		stream->State->Pushed[stream->State->PushedCount++] = (BYTE)value;
 		result = (BYTE)value;
 	}
+	if (result != EOF)
+		stream->State->Flags &= ~PhxStreamEof;
 	PhxUnlockStream(stream);
 	return result;
 }
@@ -498,10 +532,15 @@ int PhxStreamGet(FILE* stream)
 
 void PhxStreamUnget(FILE* stream, int value)
 {
-	if (value == EOF || stream->PushedCount >= (int)sizeof(stream->Pushed))
+	if (value == EOF)
 		return;
-	stream->Pushed[stream->PushedCount++] = (BYTE)value;
-	stream->Flags &= ~PhxStreamEof;
+	if (!PhxStepBack(stream, value))
+	{
+		if (stream->State->PushedCount >= (int)sizeof(stream->State->Pushed))
+			return;
+		stream->State->Pushed[stream->State->PushedCount++] = (BYTE)value;
+	}
+	stream->State->Flags &= ~PhxStreamEof;
 }
 
 // One UTF-8 sequence from the stream as UTF-16; above the basic plane only the first unit of the pair is returned
@@ -584,7 +623,7 @@ PHXAPI size_t fread(void* buffer, size_t size, size_t count, FILE* stream)
 	PhxLockStream(stream);
 	while (done < total)
 	{
-		if ((stream->Flags & PhxStreamText) != 0 || stream->PushedCount > 0 || (stream->Flags & PhxStreamWriting) != 0 || stream->Position >= stream->Count)
+		if ((stream->State->Flags & PhxStreamText) != 0 || stream->State->PushedCount > 0 || (stream->State->Flags & PhxStreamWriting) != 0 || stream->State->Position >= stream->State->Count)
 		{
 			int value = PhxGetByte(stream);
 			if (value == EOF)
@@ -592,10 +631,10 @@ PHXAPI size_t fread(void* buffer, size_t size, size_t count, FILE* stream)
 			destination[done++] = (BYTE)value;
 			continue;
 		}
-		size_t available = stream->Count - stream->Position;
+		size_t available = stream->State->Count - stream->State->Position;
 		size_t chunk = total - done < available ? total - done : available;
-		memcpy(destination + done, stream->Buffer + stream->Position, chunk);
-		stream->Position += chunk;
+		memcpy(destination + done, stream->State->Buffer + stream->State->Position, chunk);
+		stream->State->Position += chunk;
 		done += chunk;
 	}
 	PhxUnlockStream(stream);
@@ -606,12 +645,12 @@ PHXAPI int _fseeki64(FILE* stream, __int64 offset, int origin)
 {
 	PhxLockStream(stream);
 	PhxFlushLocked(stream);
-	if (origin == 1 && stream->Position < stream->Count)
-		offset -= (__int64)(stream->Count - stream->Position) + stream->PushedCount;
-	stream->Count = 0;
-	stream->Position = 0;
-	stream->PushedCount = 0;
-	stream->Flags &= ~PhxStreamEof;
+	if (origin == 1 && stream->State->Position < stream->State->Count)
+		offset -= (__int64)(stream->State->Count - stream->State->Position) + stream->State->PushedCount;
+	stream->State->Count = 0;
+	stream->State->Position = 0;
+	stream->State->PushedCount = 0;
+	stream->State->Flags &= ~PhxStreamEof;
 	BOOL moved = SetFilePointerEx(PhxDescriptorHandle(stream->Descriptor), offset, NULL, (DWORD)origin);
 	PhxUnlockStream(stream);
 	if (!moved)
@@ -629,10 +668,10 @@ PHXAPI __int64 _ftelli64(FILE* stream)
 	LONGLONG position = 0;
 	PhxLockStream(stream);
 	BOOL known = SetFilePointerEx(PhxDescriptorHandle(stream->Descriptor), 0, &position, 1);
-	if ((stream->Flags & PhxStreamWriting) != 0)
-		position += (LONGLONG)stream->Count;
+	if ((stream->State->Flags & PhxStreamWriting) != 0)
+		position += (LONGLONG)stream->State->Count;
 	else
-		position -= (LONGLONG)(stream->Count - stream->Position) + stream->PushedCount;
+		position -= (LONGLONG)(stream->State->Count - stream->State->Position) + stream->State->PushedCount;
 	PhxUnlockStream(stream);
 	if (!known)
 		errno = EBADF;
@@ -647,7 +686,9 @@ PHXAPI long ftell(FILE* stream)
 PHXAPI void rewind(FILE* stream)
 {
 	_fseeki64(stream, 0, 0);
-	stream->Flags &= ~PhxStreamError;
+	PhxLockStream(stream);
+	stream->State->Flags &= ~PhxStreamError;
+	PhxUnlockStream(stream);
 }
 
 PHXAPI int fgetpos(FILE* stream, __int64* position)
@@ -663,17 +704,19 @@ PHXAPI int fsetpos(FILE* stream, const __int64* position)
 
 PHXAPI int feof(FILE* stream)
 {
-	return (stream->Flags & PhxStreamEof) != 0;
+	return (stream->State->Flags & PhxStreamEof) != 0;
 }
 
 PHXAPI int ferror(FILE* stream)
 {
-	return (stream->Flags & PhxStreamError) != 0;
+	return (stream->State->Flags & PhxStreamError) != 0;
 }
 
 PHXAPI void clearerr(FILE* stream)
 {
-	stream->Flags &= ~(PhxStreamEof | PhxStreamError);
+	PhxLockStream(stream);
+	stream->State->Flags &= ~(PhxStreamEof | PhxStreamError);
+	PhxUnlockStream(stream);
 }
 
 PHXAPI int _fileno(FILE* stream)
@@ -685,20 +728,20 @@ PHXAPI int setvbuf(FILE* stream, char* buffer, int mode, size_t size)
 {
 	PhxLockStream(stream);
 	PhxFlushLocked(stream);
-	stream->Flags &= ~(PhxStreamUnbuffered | PhxStreamLine);
+	stream->State->Flags &= ~(PhxStreamUnbuffered | PhxStreamLine);
 	if (mode == _IONBF)
-		stream->Flags |= PhxStreamUnbuffered;
+		stream->State->Flags |= PhxStreamUnbuffered;
 	else if (mode == _IOLBF)
-		stream->Flags |= PhxStreamLine;
+		stream->State->Flags |= PhxStreamLine;
 	if (buffer != NULL && size >= 2)
 	{
-		if ((stream->Flags & PhxStreamOwnsBuffer) != 0)
-			free(stream->Buffer);
-		stream->Flags &= ~PhxStreamOwnsBuffer;
-		stream->Buffer = (BYTE*)buffer;
-		stream->Capacity = size;
-		stream->Count = 0;
-		stream->Position = 0;
+		if ((stream->State->Flags & PhxStreamOwnsBuffer) != 0)
+			free(stream->State->Buffer);
+		stream->State->Flags &= ~PhxStreamOwnsBuffer;
+		stream->State->Buffer = (BYTE*)buffer;
+		stream->State->Capacity = size;
+		stream->State->Count = 0;
+		stream->State->Position = 0;
 	}
 	PhxUnlockStream(stream);
 	return 0;
@@ -721,10 +764,11 @@ PHXAPI void _unlock_file(FILE* stream)
 
 static FILE* PhxNewStream(int descriptor, DWORD flags)
 {
-	FILE* stream = (FILE*)calloc(1, sizeof(FILE));
-	stream->Flags = flags | PhxStreamOpen;
+	FILE* stream = (FILE*)calloc(1, sizeof(FILE) + sizeof(PhxStreamState));
+	stream->State = (PhxStreamState*)(stream + 1);
+	stream->State->Flags = flags | PhxStreamOpen;
 	stream->Descriptor = descriptor;
-	InitializeCriticalSection(&stream->Lock);
+	InitializeCriticalSection(&stream->State->Lock);
 	EnterCriticalSection(&s_tableLock);
 	int slot = -1;
 	for (int i = 3; i < PhxMaxStreams && slot < 0; i++)
@@ -737,7 +781,7 @@ static FILE* PhxNewStream(int descriptor, DWORD flags)
 	LeaveCriticalSection(&s_tableLock);
 	if (slot >= 0)
 		return stream;
-	DeleteCriticalSection(&stream->Lock);
+	DeleteCriticalSection(&stream->State->Lock);
 	free(stream);
 	errno = EMFILE;
 	return NULL;
@@ -747,7 +791,7 @@ static FILE* PhxNewStream(int descriptor, DWORD flags)
 static BOOL PhxParseMode(const wchar_t* mode, DWORD* access, DWORD* disposition, DWORD* flags)
 {
 	BOOL update = FALSE;
-	BOOL binary = s_defaultMode == _O_BINARY;
+	BOOL binary = _fmode == _O_BINARY;
 	BOOL exclusive = FALSE;
 	for (const wchar_t* at = mode + 1; *at != 0 && *at != ','; at++)
 	{
@@ -881,7 +925,7 @@ PHXAPI int _close(int descriptor)
 
 PHXAPI int fclose(FILE* stream)
 {
-	if (stream == NULL || (stream->Flags & PhxStreamOpen) == 0)
+	if (stream == NULL || (stream->State->Flags & PhxStreamOpen) == 0)
 	{
 		errno = EINVAL;
 		return EOF;
@@ -890,14 +934,14 @@ PHXAPI int fclose(FILE* stream)
 	int result = PhxFlushLocked(stream);
 	PhxDropInput(stream);
 	_close(stream->Descriptor);
-	if ((stream->Flags & PhxStreamOwnsBuffer) != 0)
-		free(stream->Buffer);
-	stream->Buffer = NULL;
-	stream->Capacity = 0;
-	stream->Count = 0;
-	stream->Flags &= PhxStreamStatic;
+	if ((stream->State->Flags & PhxStreamOwnsBuffer) != 0)
+		free(stream->State->Buffer);
+	stream->State->Buffer = NULL;
+	stream->State->Capacity = 0;
+	stream->State->Count = 0;
+	stream->State->Flags &= PhxStreamStatic;
 	PhxUnlockStream(stream);
-	if ((stream->Flags & PhxStreamStatic) != 0)
+	if ((stream->State->Flags & PhxStreamStatic) != 0)
 		return result;
 	EnterCriticalSection(&s_tableLock);
 	for (int i = 3; i < PhxMaxStreams; i++)
@@ -906,7 +950,7 @@ PHXAPI int fclose(FILE* stream)
 			s_streams[i] = NULL;
 	}
 	LeaveCriticalSection(&s_tableLock);
-	DeleteCriticalSection(&stream->Lock);
+	DeleteCriticalSection(&stream->State->Lock);
 	free(stream);
 	return result;
 }
@@ -959,7 +1003,7 @@ PHXAPI FILE* freopen(const char* name, const char* mode, FILE* stream)
 		CloseHandle(s_descriptors[stream->Descriptor].Handle);
 		s_descriptors[stream->Descriptor].Handle = handle;
 	}
-	stream->Flags = (stream->Flags & (PhxStreamStatic | PhxStreamOwnsBuffer)) | PhxStreamOpen | flags;
+	stream->State->Flags = (stream->State->Flags & (PhxStreamStatic | PhxStreamOwnsBuffer)) | PhxStreamOpen | flags;
 	PhxUnlockStream(stream);
 	return stream;
 }
@@ -994,7 +1038,7 @@ PHXAPI int _setmode(int descriptor, int mode)
 	{
 		FILE* stream = s_streams[i];
 		if (stream != NULL && stream->Descriptor == descriptor)
-			stream->Flags = (stream->Flags & ~(DWORD)PhxStreamText) | (text ? PhxStreamText : 0);
+			stream->State->Flags = (stream->State->Flags & ~(DWORD)PhxStreamText) | (text ? PhxStreamText : 0);
 	}
 	return previous;
 }
@@ -1012,7 +1056,7 @@ PHXAPI int _wopen(const wchar_t* name, int flags, int mode)
 		errno = GetLastError() == 80 ? EEXIST : GetLastError() == 5 ? EACCES : ENOENT;
 		return -1;
 	}
-	BOOL text = (flags & _O_BINARY) == 0 && ((flags & _O_TEXT) != 0 || s_defaultMode == _O_TEXT);
+	BOOL text = (flags & _O_BINARY) == 0 && ((flags & _O_TEXT) != 0 || _fmode != _O_BINARY);
 	int descriptor = PhxAllocateDescriptor(handle, (text ? PhxDescriptorText : 0) | ((flags & _O_APPEND) != 0 ? PhxDescriptorAppend : 0));
 	if (descriptor < 0)
 		CloseHandle(handle);
@@ -1174,23 +1218,23 @@ PHXAPI int rename(const char* from, const char* to)
 
 PHXAPI int* __p__commode(void)
 {
-	return &s_commitMode;
+	return &_commode;
 }
 
 PHXAPI int* __p__fmode(void)
 {
-	return &s_defaultMode;
+	return &_fmode;
 }
 
 PHXAPI errno_t _set_fmode(int mode)
 {
-	s_defaultMode = mode == _O_BINARY ? _O_BINARY : _O_TEXT;
+	_fmode = mode == _O_BINARY ? _O_BINARY : _O_TEXT;
 	return 0;
 }
 
 PHXAPI errno_t _get_fmode(int* mode)
 {
-	*mode = s_defaultMode;
+	*mode = _fmode;
 	return 0;
 }
 
@@ -1221,5 +1265,190 @@ PHXAPI errno_t _get_stream_buffer_pointers(FILE* stream, char*** base, char*** n
 		*next = &stream->SharedNext;
 	if (count != NULL)
 		*count = &stream->SharedCount;
+	return 0;
+}
+
+// A second descriptor for the same file: its own handle to it, with the first one's mode
+PHXAPI int _dup(int descriptor)
+{
+	HANDLE handle = PhxDescriptorHandle(descriptor);
+	HANDLE copy;
+	if (handle == INVALID_HANDLE_VALUE || !DuplicateHandle(GetCurrentProcess(), handle, GetCurrentProcess(), &copy, 0, TRUE, 2))
+	{
+		errno = EBADF;
+		return -1;
+	}
+	int result = PhxAllocateDescriptor(copy, s_descriptors[descriptor].Flags & ~(DWORD)PhxDescriptorOpen);
+	if (result < 0)
+		CloseHandle(copy);
+	return result;
+}
+
+// Makes one descriptor mean what another does, closing what it meant before; for the standard three the process's standard handle changes with it, which is what a child started afterwards is given
+PHXAPI int _dup2(int from, int to)
+{
+	HANDLE handle = PhxDescriptorHandle(from);
+	HANDLE copy;
+	if (handle == INVALID_HANDLE_VALUE || to < 0 || to >= PhxMaxDescriptors)
+	{
+		errno = EBADF;
+		return -1;
+	}
+	if (from == to)
+		return 0;
+	if (!DuplicateHandle(GetCurrentProcess(), handle, GetCurrentProcess(), &copy, 0, TRUE, 2))
+	{
+		errno = EMFILE;
+		return -1;
+	}
+	if (to < 3)
+		fflush(&_iob[to]);
+	HANDLE previous = PhxDescriptorHandle(to);
+	EnterCriticalSection(&s_tableLock);
+	s_descriptors[to].Handle = copy;
+	s_descriptors[to].Flags = s_descriptors[from].Flags | PhxDescriptorOpen;
+	LeaveCriticalSection(&s_tableLock);
+	if (to < 3)
+		SetStdHandle((DWORD)(-10 - to), copy);
+	if (previous != INVALID_HANDLE_VALUE && to >= 3)
+		CloseHandle(previous);
+	return 0;
+}
+
+// A pipe as two descriptors, the reading end first
+PHXAPI int _pipe(int* descriptors, unsigned size, int mode)
+{
+	HANDLE read, write;
+	if (descriptors == NULL || !CreatePipe(&read, &write, NULL, size))
+	{
+		errno = descriptors == NULL ? EINVAL : EMFILE;
+		return -1;
+	}
+	DWORD flags = (mode & _O_BINARY) == 0 && ((mode & _O_TEXT) != 0 || _fmode != _O_BINARY) ? PhxDescriptorText : 0;
+	descriptors[0] = PhxAllocateDescriptor(read, flags);
+	descriptors[1] = descriptors[0] < 0 ? -1 : PhxAllocateDescriptor(write, flags);
+	if (descriptors[1] >= 0)
+		return 0;
+	if (descriptors[0] >= 0)
+		_close(descriptors[0]);
+	else
+		CloseHandle(read);
+	CloseHandle(write);
+	return -1;
+}
+
+// Opening with a share mode: every open here shares, so the mode asked for is not looked at
+PHXAPI int _wsopen(const wchar_t* name, int flags, int share, int mode)
+{
+	(void)share;
+	return _wopen(name, flags, mode);
+}
+
+PHXAPI int _sopen(const char* name, int flags, int share, int mode)
+{
+	(void)share;
+	return _open(name, flags, mode);
+}
+
+PHXAPI errno_t _wsopen_s(int* descriptor, const wchar_t* name, int flags, int share, int mode)
+{
+	(void)share;
+	if (descriptor == NULL || name == NULL)
+		return EINVAL;
+	*descriptor = _wopen(name, flags, mode);
+	return *descriptor < 0 ? errno : 0;
+}
+
+PHXAPI errno_t _sopen_s(int* descriptor, const char* name, int flags, int share, int mode)
+{
+	(void)share;
+	if (descriptor == NULL || name == NULL)
+		return EINVAL;
+	*descriptor = _open(name, flags, mode);
+	return *descriptor < 0 ? errno : 0;
+}
+
+PHXAPI int _wcreat(const wchar_t* name, int mode)
+{
+	return _wopen(name, _O_CREAT | _O_TRUNC | _O_RDWR, mode);
+}
+
+PHXAPI int _creat(const char* name, int mode)
+{
+	return _open(name, _O_CREAT | _O_TRUNC | _O_RDWR, mode);
+}
+
+PHXAPI int _eof(int descriptor)
+{
+	__int64 length = _filelengthi64(descriptor);
+	__int64 position = _telli64(descriptor);
+	return length < 0 || position < 0 ? -1 : position >= length;
+}
+
+// A file's length set to a size: longer by writing zeros, which is what Windows fills with, shorter by SetEndOfFile, and the position is left where it was
+PHXAPI errno_t _chsize_s(int descriptor, __int64 size)
+{
+	HANDLE handle = PhxDescriptorHandle(descriptor);
+	__int64 length = _filelengthi64(descriptor);
+	LONGLONG position, end;
+	if (handle == INVALID_HANDLE_VALUE || length < 0 || size < 0 || !SetFilePointerEx(handle, 0, &position, 1))
+		return size < 0 ? EINVAL : EBADF;
+	errno_t result = 0;
+	if (size > length)
+	{
+		static const BYTE zeros[4096];
+		SetFilePointerEx(handle, 0, &end, 2);
+		for (__int64 left = size - length; left > 0 && result == 0;)
+		{
+			DWORD written = 0;
+			DWORD count = left > (__int64)sizeof(zeros) ? (DWORD)sizeof(zeros) : (DWORD)left;
+			if (!WriteFile(handle, zeros, count, &written, NULL) || written == 0)
+				result = ENOSPC;
+			left -= written;
+		}
+	}
+	else if (size < length && (!SetFilePointerEx(handle, size, &end, 0) || !SetEndOfFile(handle)))
+	{
+		result = EACCES;
+	}
+	SetFilePointerEx(handle, position, &end, 0);
+	return result;
+}
+
+PHXAPI int _chsize(int descriptor, long size)
+{
+	errno_t result = _chsize_s(descriptor, size);
+	if (result == 0)
+		return 0;
+	errno = result;
+	return -1;
+}
+
+// Regions of a file are not locked against other processes, and each open already shares
+PHXAPI int _locking(int descriptor, int mode, long count)
+{
+	(void)mode;
+	(void)count;
+	if (PhxDescriptorHandle(descriptor) != INVALID_HANDLE_VALUE)
+		return 0;
+	errno = EBADF;
+	return -1;
+}
+
+static int s_fileMask;
+
+// The permission mask is kept and given back, and changes nothing: files have no permissions here
+PHXAPI int _umask(int mask)
+{
+	int previous = s_fileMask;
+	s_fileMask = mask & 0x180;
+	return previous;
+}
+
+PHXAPI errno_t _umask_s(int mask, int* previous)
+{
+	if (previous == NULL || (mask & ~0x180) != 0)
+		return EINVAL;
+	*previous = _umask(mask);
 	return 0;
 }

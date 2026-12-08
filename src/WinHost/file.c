@@ -199,6 +199,33 @@ PHXAPI DWORD GetFileSize(HANDLE file, DWORD* high)
 	return (DWORD)size;
 }
 
+// A file ends where its position is: beyond the end the gap is written as zeros, at the end nothing changes, and before it the call is refused, the kernel not yet being able to shorten a file
+PHXAPI BOOL SetEndOfFile(HANDLE file)
+{
+	static const BYTE zeros[4096];
+	LONGLONG position, size;
+	if (!SetFilePointerEx(file, 0, &position, 1) || !GetFileSizeEx(file, &size))
+		return FALSE;
+	if (position < size)
+	{
+		SetLastError(ERROR_ACCESS_DENIED);
+		return FALSE;
+	}
+	SetFilePointerEx(file, 0, NULL, 2);
+	for (LONGLONG left = position - size; left > 0;)
+	{
+		DWORD written = 0, chunk = left > (LONGLONG)sizeof(zeros) ? (DWORD)sizeof(zeros) : (DWORD)left;
+		if (!WriteFile(file, zeros, chunk, &written, NULL) || written == 0)
+		{
+			SetFilePointerEx(file, position, NULL, 0);
+			SetLastError(ERROR_DISK_FULL);
+			return FALSE;
+		}
+		left -= written;
+	}
+	return TRUE;
+}
+
 // Every write reaches the volume's cache as it is made; there is nothing held back in the process to flush
 PHXAPI BOOL FlushFileBuffers(HANDLE file)
 {

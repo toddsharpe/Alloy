@@ -1,0 +1,2 @@
+Foxes are not matched by a whole-word search for fox.
+exit 0

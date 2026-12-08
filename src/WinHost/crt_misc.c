@@ -2,8 +2,6 @@
 #include "host.h"
 #include "crt.h"
 
-ULONG64 PhxRandom64(void);
-
 typedef int (*PhxCompare)(const void* left, const void* right);
 typedef int (*PhxCompareContext)(void* context, const void* left, const void* right);
 
@@ -147,8 +145,7 @@ PHXAPI errno_t rand_s(unsigned* value)
 {
 	if (value == NULL)
 		return EINVAL;
-	*value = (unsigned)PhxRandom64();
-	return 0;
+	return BCryptGenRandom(NULL, (BYTE*)value, sizeof(*value), 2) == 0 ? 0 : EINVAL;
 }
 
 #pragma function(abs, labs, llabs, _abs64)
@@ -386,23 +383,6 @@ PHXAPI __declspec(noreturn) void _assert(const char* message, const char* file, 
 PHXAPI int _getpid(void)
 {
 	return (int)GetCurrentProcessId();
-}
-
-// There is no command processor to hand a command to
-PHXAPI int system(const char* command)
-{
-	if (command == NULL)
-		return 0;
-	errno = ENOENT;
-	return -1;
-}
-
-PHXAPI int _wsystem(const wchar_t* command)
-{
-	if (command == NULL)
-		return 0;
-	errno = ENOENT;
-	return -1;
 }
 
 // One locale, C with UTF-8 text: every name is accepted and that is what is in force

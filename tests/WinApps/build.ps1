@@ -18,7 +18,9 @@ $programs = @(
 	@("hello_mt.exe", "hello.c", "/MT"),
 	@("hello_md.exe", "hello.c", "/MD"),
 	@("crt.exe", "crt.c", "/MD"),
+	@("oldcrt.exe", "oldcrt.c /link /NODEFAULTLIB /ENTRY:start /SUBSYSTEM:CONSOLE `"$objects\msvcrt.lib`"", "/GS- /Zl"),
 	@("files.exe", "files.c", "/MD"),
+	@("text.exe", "text.c user32.lib shlwapi.lib version.lib advapi32.lib", "/MD"),
 	@("proc.exe", "proc.c", "/MD"),
 	@("ports.exe", "ports.c ws2_32.lib", "/MD"),
 	@("seh.exe", "seh.c", "/MT"),
@@ -32,6 +34,8 @@ $programs = @(
 )
 
 $lines = @("@echo off", "call `"$vcvars`" >nul 2>&1", "cd /d `"$PSScriptRoot`"")
+# msvcrt.dll has no import library in the SDK, so the one program linked against it brings a list of what it takes
+$lines += "lib /nologo /machine:x64 /def:msvcrt.def /out:`"$objects\msvcrt.lib`" >`"$objects\msvcrt.lib.log`" 2>&1 || (type `"$objects\msvcrt.lib.log`" & exit /b 1)"
 foreach ($program in $programs)
 {
 	$lines += "cl /nologo /W3 /O2 $($program[2]) /Fo`"$objects\\`" /Fe`"$Output\$($program[0])`" $($program[1]) >`"$objects\$($program[0]).log`" 2>&1 || (type `"$objects\$($program[0]).log`" & exit /b 1)"
@@ -41,6 +45,8 @@ $lines += "dotnet publish aot\aot.csproj -c Release -p:IlcUseEnvironmentalTools=
 $lines += "copy /y `"$objects\aot\aot.exe`" `"$Output\aot.exe`" >nul"
 # Microsoft's C++ runtime DLLs go beside the programs that need them, as an installer would put them: the host loads them like any DLL a program brings
 $lines += "for %%f in (msvcp140.dll vcruntime140.dll vcruntime140_1.dll) do copy /y `"%VCToolsRedistDir%x64\Microsoft.VC143.CRT\%%f`" `"$Output\%%f`" >nul || exit /b 1"
+# Two of Windows' own tools go along as this machine has them, built for msvcrt.dll like everything Windows ships: they are copied, never kept in the repository
+$lines += "for %%f in (findstr.exe sort.exe) do copy /y `"%SystemRoot%\System32\%%f`" `"$Output\%%f`" >nul || exit /b 1"
 # The files the programs search and read go beside them, the same tree on Windows and on the VM
 $lines += "robocopy `"$PSScriptRoot\corpus`" `"$Output\corpus`" /mir /njh /njs /ndl /nfl /np >nul & if errorlevel 8 exit /b 1"
 $lines += "robocopy `"$PSScriptRoot\data`" `"$Output\data`" /mir /njh /njs /ndl /nfl /np >nul & if errorlevel 8 exit /b 1"

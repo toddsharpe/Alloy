@@ -22,13 +22,14 @@ typedef void (*PhxInvalidParameterHandler)(const wchar_t* expression, const wcha
 DWORD ResumeThread(HANDLE thread);
 void PhxBase_cexit(void);
 
-static int s_argc;
-static char** s_argv;
-static wchar_t** s_wargv;
-static char** s_environ;
-static wchar_t** s_wenviron;
-static char* s_programName;
-static wchar_t* s_wideProgramName;
+// The arguments, the environment and the program's name are variables msvcrt.dll exports under these names, which old programs read directly; the UCRT's programs reach the same ones through the __p_ calls
+PHXAPI int __argc;
+PHXAPI char** __argv;
+PHXAPI wchar_t** __wargv;
+PHXAPI char** _environ;
+PHXAPI wchar_t** _wenviron;
+PHXAPI char* _pgmptr;
+PHXAPI wchar_t* _wpgmptr;
 static CRITICAL_SECTION s_environmentLock;
 static PhxThreadLocalCallback s_threadLocalExit;
 static volatile LONG s_exitStarted;
@@ -121,13 +122,13 @@ static void PhxBuildRuntimeEnvironment(void)
 	int count = 0;
 	for (const wchar_t* at = block; *at != 0; at += wcslen(at) + 1)
 		count++;
-	s_wenviron = (wchar_t**)calloc((size_t)count + 1, sizeof(wchar_t*));
-	s_environ = (char**)calloc((size_t)count + 1, sizeof(char*));
+	_wenviron = (wchar_t**)calloc((size_t)count + 1, sizeof(wchar_t*));
+	_environ = (char**)calloc((size_t)count + 1, sizeof(char*));
 	int index = 0;
 	for (const wchar_t* at = block; *at != 0; at += wcslen(at) + 1)
 	{
-		s_wenviron[index] = _wcsdup(at);
-		s_environ[index++] = PhxAnsiFromWide(at);
+		_wenviron[index] = _wcsdup(at);
+		_environ[index++] = PhxAnsiFromWide(at);
 	}
 	FreeEnvironmentStringsW(block);
 }
@@ -141,42 +142,42 @@ void PhxInitializeRuntime(void)
 	int count = 0;
 	size_t length = 0;
 	PhxParseCommandLine(g_host.CommandLineW, NULL, NULL, &count, &length);
-	s_wargv = (wchar_t**)malloc(((size_t)count + 1) * sizeof(wchar_t*) + length * sizeof(wchar_t));
-	PhxParseCommandLine(g_host.CommandLineW, s_wargv, (wchar_t*)(s_wargv + count + 1), &count, &length);
-	s_wargv[count] = NULL;
-	s_argv = (char**)malloc(((size_t)count + 1) * sizeof(char*));
+	__wargv = (wchar_t**)malloc(((size_t)count + 1) * sizeof(wchar_t*) + length * sizeof(wchar_t));
+	PhxParseCommandLine(g_host.CommandLineW, __wargv, (wchar_t*)(__wargv + count + 1), &count, &length);
+	__wargv[count] = NULL;
+	__argv = (char**)malloc(((size_t)count + 1) * sizeof(char*));
 	for (int i = 0; i < count; i++)
-		s_argv[i] = PhxAnsiFromWide(s_wargv[i]);
-	s_argv[count] = NULL;
-	s_argc = count;
-	s_wideProgramName = g_host.Program->Path;
-	s_programName = PhxAnsiFromWide(s_wideProgramName);
+		__argv[i] = PhxAnsiFromWide(__wargv[i]);
+	__argv[count] = NULL;
+	__argc = count;
+	_wpgmptr = g_host.Program->Path;
+	_pgmptr = PhxAnsiFromWide(_wpgmptr);
 	PhxBuildRuntimeEnvironment();
 }
 
 PHXAPI int* __p___argc(void)
 {
-	return &s_argc;
+	return &__argc;
 }
 
 PHXAPI char*** __p___argv(void)
 {
-	return &s_argv;
+	return &__argv;
 }
 
 PHXAPI wchar_t*** __p___wargv(void)
 {
-	return &s_wargv;
+	return &__wargv;
 }
 
 PHXAPI char*** __p__environ(void)
 {
-	return &s_environ;
+	return &_environ;
 }
 
 PHXAPI wchar_t*** __p__wenviron(void)
 {
-	return &s_wenviron;
+	return &_wenviron;
 }
 
 PHXAPI char** __p__acmdln(void)
@@ -191,34 +192,34 @@ PHXAPI wchar_t** __p__wcmdln(void)
 
 PHXAPI char** __p__pgmptr(void)
 {
-	return &s_programName;
+	return &_pgmptr;
 }
 
 PHXAPI wchar_t** __p__wpgmptr(void)
 {
-	return &s_wideProgramName;
+	return &_wpgmptr;
 }
 
 PHXAPI errno_t _get_pgmptr(char** value)
 {
-	*value = s_programName;
+	*value = _pgmptr;
 	return 0;
 }
 
 PHXAPI errno_t _get_wpgmptr(wchar_t** value)
 {
-	*value = s_wideProgramName;
+	*value = _wpgmptr;
 	return 0;
 }
 
 PHXAPI char** _get_initial_narrow_environment(void)
 {
-	return s_environ;
+	return _environ;
 }
 
 PHXAPI wchar_t** _get_initial_wide_environment(void)
 {
-	return s_wenviron;
+	return _wenviron;
 }
 
 PHXAPI int _configure_wide_argv(int mode)
@@ -235,7 +236,7 @@ PHXAPI int _initialize_wide_environment(void)
 PHXAPI char* getenv(const char* name)
 {
 	size_t length = strlen(name);
-	for (char** at = s_environ; *at != NULL; at++)
+	for (char** at = _environ; *at != NULL; at++)
 	{
 		if (_strnicmp(*at, name, length) == 0 && (*at)[length] == '=')
 			return *at + length + 1;
@@ -246,7 +247,7 @@ PHXAPI char* getenv(const char* name)
 PHXAPI wchar_t* _wgetenv(const wchar_t* name)
 {
 	size_t length = wcslen(name);
-	for (wchar_t** at = s_wenviron; *at != NULL; at++)
+	for (wchar_t** at = _wenviron; *at != NULL; at++)
 	{
 		if (_wcsnicmp(*at, name, length) == 0 && (*at)[length] == '=')
 			return *at + length + 1;
@@ -303,19 +304,19 @@ PHXAPI errno_t _wputenv_s(const wchar_t* name, const wchar_t* value)
 	EnterCriticalSection(&s_environmentLock);
 	int count = 0;
 	int index = -1;
-	for (; s_wenviron[count] != NULL; count++)
+	for (; _wenviron[count] != NULL; count++)
 	{
-		if (index < 0 && _wcsnicmp(s_wenviron[count], name, nameLength) == 0 && s_wenviron[count][nameLength] == '=')
+		if (index < 0 && _wcsnicmp(_wenviron[count], name, nameLength) == 0 && _wenviron[count][nameLength] == '=')
 			index = count;
 	}
 	if (remove && index >= 0)
 	{
-		free(s_wenviron[index]);
-		free(s_environ[index]);
+		free(_wenviron[index]);
+		free(_environ[index]);
 		for (int i = index; i < count; i++)
 		{
-			s_wenviron[i] = s_wenviron[i + 1];
-			s_environ[i] = s_environ[i + 1];
+			_wenviron[i] = _wenviron[i + 1];
+			_environ[i] = _environ[i + 1];
 		}
 	}
 	else if (!remove)
@@ -326,19 +327,19 @@ PHXAPI errno_t _wputenv_s(const wchar_t* name, const wchar_t* value)
 		wcscpy(entry + nameLength + 1, value);
 		if (index < 0)
 		{
-			s_wenviron = (wchar_t**)realloc(s_wenviron, ((size_t)count + 2) * sizeof(wchar_t*));
-			s_environ = (char**)realloc(s_environ, ((size_t)count + 2) * sizeof(char*));
-			s_wenviron[count + 1] = NULL;
-			s_environ[count + 1] = NULL;
+			_wenviron = (wchar_t**)realloc(_wenviron, ((size_t)count + 2) * sizeof(wchar_t*));
+			_environ = (char**)realloc(_environ, ((size_t)count + 2) * sizeof(char*));
+			_wenviron[count + 1] = NULL;
+			_environ[count + 1] = NULL;
 			index = count;
 		}
 		else
 		{
-			free(s_wenviron[index]);
-			free(s_environ[index]);
+			free(_wenviron[index]);
+			free(_environ[index]);
 		}
-		s_wenviron[index] = entry;
-		s_environ[index] = PhxAnsiFromWide(entry);
+		_wenviron[index] = entry;
+		_environ[index] = PhxAnsiFromWide(entry);
 	}
 	LeaveCriticalSection(&s_environmentLock);
 	return 0;

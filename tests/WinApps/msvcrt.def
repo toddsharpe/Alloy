@@ -1,0 +1,134 @@
+; What tests\WinApps\oldcrt.c takes from msvcrt.dll; lib.exe makes the import library from this, there being none for that DLL in the SDK
+LIBRARY msvcrt.dll
+EXPORTS
+	_HUGE DATA
+	__argc DATA
+	__argv DATA
+	__initenv DATA
+	__mb_cur_max DATA
+	_acmdln DATA
+	_commode DATA
+	_environ DATA
+	_fmode DATA
+	_iob DATA
+	_pctype DATA
+	_pgmptr DATA
+	_sys_errlist DATA
+	_sys_nerr DATA
+	exit
+	__getmainargs
+	__iob_func
+	__set_app_type
+	_access
+	_cabs
+	_chdir
+	_chsize
+	_close
+	_cwait
+	_dup
+	_dup2
+	_ecvt
+	_eof
+	_errno
+	_fcvt
+	_filbuf
+	_filelength
+	_findclose
+	_findfirst
+	_findnext
+	_flsbuf
+	_fstat
+	_ftime
+	_fullpath
+	_gcvt
+	_getcwd
+	_itoa
+	_j0
+	_j1
+	_jn
+	_lfind
+	_lock
+	_lsearch
+	_lseek
+	_makepath
+	_mbschr
+	_mbsicmp
+	_mbslen
+	_memccpy
+	_mkgmtime
+	_mktemp
+	_onexit
+	_open
+	_pipe
+	_putenv
+	_read
+	_scprintf
+	_setjmp
+	_snprintf
+	_snprintf_s
+	_snwprintf
+	_spawnl
+	_spawnlp
+	_spawnv
+	_splitpath
+	_stat
+	_stati64
+	_stricoll
+	_strncoll
+	_strnicoll
+	_strnset
+	_strrev
+	_swab
+	_tell
+	_tempnam
+	_umask
+	_unlink
+	_unlock
+	_vsnprintf
+	_write
+	_y0
+	_y1
+	_yn
+	atexit
+	atoi
+	clearerr
+	difftime
+	fclose
+	fgets
+	fopen
+	fprintf
+	fputc
+	fputs
+	fputws
+	free
+	fscanf
+	ftell
+	getenv
+	gmtime
+	longjmp
+	memcpy
+	memmove
+	memset
+	perror
+	printf
+	qsort
+	remove
+	rewind
+	setvbuf
+	sprintf
+	sprintf_s
+	sscanf
+	strcat
+	strchr
+	strcmp
+	strcpy
+	strftime
+	strlen
+	strncmp
+	strstr
+	swprintf
+	swscanf
+	time
+	ungetc
+	vsnprintf
+	wprintf

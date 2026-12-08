@@ -1,0 +1,15 @@
+00000000  B8410E            mov ax,0xe41
+00000003  CD10              int 0x10
+00000005  F4                hlt
+00000006  EBF8              jmp short 0x0
+00000008  90                nop
+00000009  90                nop
+0000000A  90                nop
+0000000B  90                nop
+0000000C  90                nop
+0000000D  90                nop
+0000000E  90                nop
+0000000F  90                nop
+00000010  55                push bp
+00000011  AA                stosb
+exit 0

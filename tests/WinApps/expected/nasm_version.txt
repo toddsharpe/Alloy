@@ -1,0 +1,2 @@
+NASM version 2.16.03 compiled on Apr 17 2024
+exit 0
