@@ -1,0 +1,48 @@
+arguments: 10 [one] [two words] [data\broken.sh] [data\case.sh] [data\messy.sh] [data\tidy.sh] [data\broken.sh] [data\case.sh] [data\messy.sh] [data\tidy.sh]
+tables: 1 1 1 1 1
+streams: 2 0 1 2 1
+put a character at a time
+getc: 78 bytes 5 lines, end 1, pushed Z, error 1 then 0
+file: 2 42 text at 7
+to the error stream 2
+perror: No such file or directory
+a wide line
+wprintf: wide narrow 3
+exponent: 1.234568e+004 1.230000E-004 1e-010 1E+020
+widths: [   42] [42   ] [00042] [+42] [ff] [0XFF] [10] [ 3.14] [ab      ] [xy] [c]
+sizes: 1234567890123 18446744073709551615 -5 -9876543210 -7 -3 100000
+pointer: 00000000ABCD1234
+wide: one two three w
+z: 5|6
+_snprintf: -1 abcdzzzz 6 abcdefzz 3 abc
+vsnprintf: -1 abcdzzzz
+counts: 6 6 wide 5 -1
+secure: 2 77 -1 abcdefg
+scan: 4 42 3.5 word 31
+scan: 2 12345678901 ab
+scan: 2 7 wide
+scan: 2 left r
+scan: 1 -1
+time: 2001-09-09 01:46:40 weekday 0 day 251
+strftime: 2001-09-09 01:46:40 Sunday September 252
+clock: 1 60 1 1 1
+stat: 0 size 78 file 1 links 1, 0 directory 1, -1 errno 2, 0 size 78, 0 size 78
+find: 4 broken.sh case.sh messy.sh tidy.sh, 311 bytes, none -1 errno 2
+spawn: 42 40 1 36 -1 errno 2
+pipe: 0 0 16 bytes [from the child]
+split: [C:] [\dir\sub\] [file.tar] [.gz] made [D:top\in\name.txt]
+paths: 1 1 1 0 -1 1 1 1 1 0 0 0
+size: 0 100 0 0 1 100, umask 0 128, modes 0 0
+bessel: 0.765197686558 0.440050585745 0.114903484932 0.0882569642157 -0.7812128213 -1.65068260682
+bessel: -0.086367983581 0.0844255706617 0.0195016251345 -0.113847849149 0.159707591938 -0.5767248078
+cabs: 5, huge 1
+ecvt: 3142 1 0, 123 -2 1, fcvt: 314 1 0, 123 -2 0, 123 3 0
+gcvt: 3.14 100. 1.e+010 1.23e-005 0.5 -2.5
+oddments: badcfe 6 [hello ] 2 3 4 esrever ***led ffffff01
+bytes: 1 4 0, collate 0 0 0
+environment: 1 yes 1
+data: 1 1 43 No such file or directory
+jump: 5
+exit: second registered
+exit: first registered, last called
+exit 3

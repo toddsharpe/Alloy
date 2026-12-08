@@ -1,0 +1,2 @@
+zstd: corpus\fox.txt: unsupported format
+exit 1

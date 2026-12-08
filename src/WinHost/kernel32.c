@@ -292,3 +292,244 @@ PHXAPI LONG SetThreadDescription(HANDLE thread, const wchar_t* description)
 	(void)description;
 	return 0;
 }
+
+// A process has one priority class, remembered and nothing more: Alloy's scheduler has no classes to move it between
+static DWORD s_priorityClass = 0x20;
+
+PHXAPI BOOL SetPriorityClass(HANDLE process, DWORD priority)
+{
+	(void)process;
+	if (priority != 0x20 && priority != 0x40 && priority != 0x80 && priority != 0x100 && priority != 0x4000 && priority != 0x8000 && priority != 0x00100000 && priority != 0x00200000)
+	{
+		SetLastError(ERROR_INVALID_PARAMETER);
+		return FALSE;
+	}
+	if (priority < 0x00100000)
+		s_priorityClass = priority;
+	return TRUE;
+}
+
+PHXAPI DWORD GetPriorityClass(HANDLE process)
+{
+	(void)process;
+	return s_priorityClass;
+}
+
+// Any set of the machine's processors is accepted, and the threads go on running where the scheduler puts them
+PHXAPI BOOL SetProcessAffinityMask(HANDLE process, ULONG_PTR mask)
+{
+	ULONG_PTR allowed, all;
+	GetProcessAffinityMask(process, &allowed, &all);
+	if (mask == 0 || (mask & ~all) != 0)
+	{
+		SetLastError(ERROR_INVALID_PARAMETER);
+		return FALSE;
+	}
+	return TRUE;
+}
+
+// The kernel does not yet say how full the volume is
+PHXAPI BOOL GetDiskFreeSpaceW(const wchar_t* root, DWORD* sectorsPerCluster, DWORD* bytesPerSector, DWORD* freeClusters, DWORD* totalClusters)
+{
+	(void)root;
+	(void)sectorsPerCluster;
+	(void)bytesPerSector;
+	(void)freeClusters;
+	(void)totalClusters;
+	SetLastError(ERROR_NOT_SUPPORTED);
+	return FALSE;
+}
+
+PHXAPI BOOL GetDiskFreeSpaceA(const char* root, DWORD* sectorsPerCluster, DWORD* bytesPerSector, DWORD* freeClusters, DWORD* totalClusters)
+{
+	(void)root;
+	return GetDiskFreeSpaceW(NULL, sectorsPerCluster, bytesPerSector, freeClusters, totalClusters);
+}
+
+PHXAPI DWORD GetTempPathA(DWORD size, char* buffer);
+
+PHXAPI DWORD GetTempPath2A(DWORD size, char* buffer)
+{
+	return GetTempPathA(size, buffer);
+}
+
+// File names in bytes are in the one code page whichever way a program asks for them to be read
+PHXAPI void SetFileApisToOEM(void)
+{
+}
+
+PHXAPI void SetFileApisToANSI(void)
+{
+}
+
+// No file's version resource is read yet, so every file is one without
+PHXAPI DWORD GetFileVersionInfoSizeExW(DWORD flags, const wchar_t* file, DWORD* handle)
+{
+	(void)flags;
+	(void)file;
+	if (handle != NULL)
+		*handle = 0;
+	SetLastError(1813);
+	return 0;
+}
+
+PHXAPI DWORD GetFileVersionInfoSizeW(const wchar_t* file, DWORD* handle)
+{
+	return GetFileVersionInfoSizeExW(0, file, handle);
+}
+
+PHXAPI DWORD GetFileVersionInfoSizeA(const char* file, DWORD* handle)
+{
+	(void)file;
+	return GetFileVersionInfoSizeExW(0, NULL, handle);
+}
+
+PHXAPI BOOL GetFileVersionInfoExW(DWORD flags, const wchar_t* file, DWORD handle, DWORD size, PVOID data)
+{
+	(void)flags;
+	(void)file;
+	(void)handle;
+	(void)size;
+	(void)data;
+	SetLastError(1813);
+	return FALSE;
+}
+
+PHXAPI BOOL GetFileVersionInfoW(const wchar_t* file, DWORD handle, DWORD size, PVOID data)
+{
+	return GetFileVersionInfoExW(0, file, handle, size, data);
+}
+
+PHXAPI BOOL GetFileVersionInfoA(const char* file, DWORD handle, DWORD size, PVOID data)
+{
+	(void)file;
+	return GetFileVersionInfoExW(0, NULL, handle, size, data);
+}
+
+PHXAPI BOOL VerQueryValueW(const void* block, const wchar_t* subBlock, PVOID* buffer, UINT* length)
+{
+	(void)block;
+	(void)subBlock;
+	if (buffer != NULL)
+		*buffer = NULL;
+	if (length != NULL)
+		*length = 0;
+	return FALSE;
+}
+
+PHXAPI BOOL VerQueryValueA(const void* block, const char* subBlock, PVOID* buffer, UINT* length)
+{
+	(void)subBlock;
+	return VerQueryValueW(block, NULL, buffer, length);
+}
+
+PHXAPI NTSTATUS RtlVerifyVersionInfo(OSVERSIONINFOEXW* info, ULONG typeMask, ULONGLONG conditionMask)
+{
+	return VerifyVersionInfoW(info, typeMask, conditionMask) ? 0 : (NTSTATUS)0xC000035A;
+}
+
+// What a program prints for a debugger goes to the log
+PHXAPI ULONG DbgPrint(const char* format, ...)
+{
+	char line[512];
+	va_list arguments;
+	va_start(arguments, format);
+	int length = __stdio_common_vsprintf(1, line, sizeof(line), format, NULL, arguments);
+	va_end(arguments);
+	line[sizeof(line) - 1] = 0;
+	if (length != 0)
+		OutputDebugStringA(line);
+	return 0;
+}
+
+PHXAPI ULONG DbgPrintEx(ULONG component, ULONG level, const char* format, ...)
+{
+	char line[512];
+	va_list arguments;
+	(void)component;
+	(void)level;
+	va_start(arguments, format);
+	int length = __stdio_common_vsprintf(1, line, sizeof(line), format, NULL, arguments);
+	va_end(arguments);
+	line[sizeof(line) - 1] = 0;
+	if (length != 0)
+		OutputDebugStringA(line);
+	return 0;
+}
+
+// The sets every edition of Windows has are here; the extension sets, which an edition may lack, are said to be absent, and a program that asks first goes without them
+PHXAPI NTSTATUS ApiSetQueryApiSetPresence(const UNICODE_STRING* name, BOOLEAN* present)
+{
+	if (name == NULL || present == NULL)
+		return (NTSTATUS)0xC000000D;
+	*present = name->Length >= 14 && _wcsnicmp(name->Buffer, L"api-ms-", 7) == 0;
+	return STATUS_SUCCESS;
+}
+
+PHXAPI NTSTATUS ApiSetQueryApiSetPresenceEx(const UNICODE_STRING* name, BOOLEAN* inSchema, BOOLEAN* present)
+{
+	NTSTATUS status = ApiSetQueryApiSetPresence(name, present);
+	if (status == STATUS_SUCCESS && inSchema != NULL)
+		*inSchema = *present;
+	return status;
+}
+
+// a * b / c without losing the product's upper half, rounded to nearest, and -1 when it does not fit
+PHXAPI int MulDiv(int number, int numerator, int denominator)
+{
+	if (denominator == 0)
+		return -1;
+	LONGLONG product = (LONGLONG)number * numerator;
+	LONGLONG half = denominator < 0 ? -(LONGLONG)denominator / 2 : denominator / 2;
+	LONGLONG result = ((product < 0) == (denominator < 0) ? product + (denominator < 0 ? -half : half) : product - (denominator < 0 ? -half : half)) / denominator;
+	return result > 0x7FFFFFFF || result < -(LONGLONG)0x80000000 ? -1 : (int)result;
+}
+
+PHXAPI BOOL Beep(DWORD frequency, DWORD duration)
+{
+	(void)frequency;
+	(void)duration;
+	return TRUE;
+}
+
+// The global heap of 16-bit Windows is the heap: a handle is the block's address, locking gives it back, and nothing moves
+PHXAPI HANDLE GlobalAlloc(UINT flags, SIZE_T size)
+{
+	return LocalAlloc(flags, size != 0 ? size : 1);
+}
+
+PHXAPI HANDLE GlobalFree(HANDLE memory)
+{
+	return LocalFree(memory);
+}
+
+PHXAPI PVOID GlobalLock(HANDLE memory)
+{
+	return memory;
+}
+
+PHXAPI BOOL GlobalUnlock(HANDLE memory)
+{
+	(void)memory;
+	SetLastError(ERROR_SUCCESS);
+	return FALSE;
+}
+
+PHXAPI HANDLE GlobalHandle(const void* memory)
+{
+	return (HANDLE)memory;
+}
+
+PHXAPI SIZE_T GlobalSize(HANDLE memory)
+{
+	return memory != NULL ? _msize(memory) : 0;
+}
+
+PHXAPI HANDLE GlobalReAlloc(HANDLE memory, SIZE_T size, UINT flags)
+{
+	SIZE_T old = memory != NULL ? _msize(memory) : 0;
+	BYTE* block = (BYTE*)realloc(memory, size != 0 ? size : 1);
+	if (block != NULL && (flags & 0x40) != 0 && size > old)
+		memset(block + old, 0, size - old);
+	return block;
+}

@@ -1,0 +1,30 @@
+order: ['- !"#$%&()*,./:;?@[\]^_`{|}~+<=>0123456789aAbBcCdDeEfFgGhHiIjJkKlLmMnNoOpPqQrRsStTuUvVwWxXyYzZ]
+lstrcmp: -1 -1 -1 -1 -1 1 -1 -1 1 -1 -1 -1 -1 1 -1 1 1 -1 1 0 -1 1 -1
+lstrcmpi: -1 0 -1 -1 -1 1 -1 -1 1 -1 -1 -1 -1 1 0 1 1 0 1 0 1 1 -1
+compare: 1 3 2 2 3 1, lstrcmpA 1 0 -1
+case: MIXED CASE 123 mixed case 123 MIXED CASE 123 mixed case 123 Q q
+classes: 1 0 1 1 0 0 1
+steps: 1 3 1 0
+copies: abc abcd 3 4
+wsprintf: 43 [-5 str    42|ff  |z wide 1234567890123 0XFF]
+wsprintf: 24 [wide narrow 7 4000000000]
+wnsprintf: -1 [trun] 3 [123]
+trim: 1 [padded text] 1 [hi] 0
+search: 4 10 1 4 12, 0 0 0, 0 -7 0
+dup: duplicate
+relative: 1 0 0 0 1 1
+names: [file.txt] [file] [dir\] [C:] [c.d]
+extensions: [] [.gz] [] [.hidden] [.ext]
+specs: [C:\dir 1] [C:\ 1] [ 1] [\\server\share 1] [C:\ 0] [\ 1] [dir\sub 1]
+combined: [C:\a\c 1] [D:\x 1] [C:\x 1] [x\y 1] [C:\a\b 1] [rel\more\x 1] [C:\a 1]
+canonical: [C:\a\c 1] [C:\ 1] [\b 1] [C:\a\ 1] [C:\a 1] [\ 1]
+append: [C:\a\c 1] [C:\a\ 5] [C:\a 4] [C:\dir\name.new] [C:\dir\name] [C:\dir\name.add 1] [name.add]
+match: 1 1 1 0 1 0
+there: 1 0 1 0 1 0 1
+date: 10 [2/29/2024] 28 [Thursday, February 29, 2024] 23 [Thu, 29 Feb 24 at 2024] 29 [5/12/99 Sunday December it's] 11 [1999-12-05] 5 0 122
+time: 11 [3:04:05 PM] [3:04 PM] [3:04:05] [15:04:05 PM] [3 PM] [00h30 A 12:30:9 AM] 9 [12:30:09]
+muldiv: 18 -18 -1 -1 43 -18
+unicode: 0 1 1 8
+small: abc 1 1 1
+process: 1 4000 20 0 87, version 0 0
+exit 0

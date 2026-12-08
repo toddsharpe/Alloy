@@ -22,6 +22,8 @@
 #define LCMAP_SORTKEY 0x400
 #define NORM_IGNORECASE 0x1
 #define LINGUISTIC_IGNORECASE 0x10
+#define NORM_IGNORESYMBOLS 0x4
+#define SORT_STRINGSORT 0x1000
 #define CSTR_LESS_THAN 1
 #define CSTR_EQUAL 2
 #define CSTR_GREATER_THAN 3
@@ -169,6 +171,27 @@ PHXAPI int LCMapStringW(DWORD locale, DWORD flags, const wchar_t* source, int so
 	return LCMapStringEx(NULL, flags, source, sourceCount, destination, destinationCount, NULL, NULL, 0);
 }
 
+// Where a character stands in the order Windows sorts text in, which for ASCII was read off lstrcmp on Windows: the space, the symbols in nearly their ASCII order with the four of arithmetic last, the digits, then the letters without regard to case; 0 is a character with no place of its own, which the apostrophe and the hyphen are unless the caller asks for a string sort, and every symbol is when the caller ignores symbols
+static int PhxSortWeight(wchar_t c, DWORD flags)
+{
+	static const char symbols[] = " !\"#$%&()*,./:;?@[\\]^_`{|}~+<=>";
+	if (c >= 'a' && c <= 'z')
+		return 0x200 + (c - 'a');
+	if (c >= 'A' && c <= 'Z')
+		return 0x200 + (c - 'A');
+	if (c >= '0' && c <= '9')
+		return 0x100 + (c - '0');
+	if (c >= 0x80)
+		return 0x1000 + towlower(c);
+	if ((flags & NORM_IGNORESYMBOLS) != 0)
+		return 0;
+	if (c == '\'' || c == '-')
+		return (flags & SORT_STRINGSORT) == 0 ? 0 : c == '\'' ? 0x40 + 13 : 0x40 + 21;
+	const char* at = c != 0 ? strchr(symbols, (char)c) : NULL;
+	return at != NULL ? 0x40 + 2 * (int)(at - symbols) : c == 0x7F ? 0xFF : 0x10 + c;
+}
+
+// Text compared as Windows compares it for people: first by the characters' places with case set aside, the shorter of two that agree coming first; then, when those are the same, by the first difference in case, small letters first; and last by the apostrophes and hyphens a word sort set aside, where the text that has one at the first place the two differ in them comes second, and an apostrophe comes before a hyphen
 PHXAPI int CompareStringEx(const wchar_t* locale, DWORD flags, const wchar_t* left, int leftCount, const wchar_t* right, int rightCount, PVOID version, PVOID reserved, intptr_t parameter)
 {
 	(void)locale;
@@ -185,14 +208,31 @@ PHXAPI int CompareStringEx(const wchar_t* locale, DWORD flags, const wchar_t* le
 	if (rightCount < 0)
 		rightCount = (int)wcslen(right);
 	BOOL ignoreCase = (flags & (NORM_IGNORECASE | LINGUISTIC_IGNORECASE)) != 0;
-	for (int i = 0; i < leftCount && i < rightCount; i++)
+	int i = 0, j = 0, byCase = 0, bySetAside = 0;
+	for (;;)
 	{
-		wchar_t a = ignoreCase ? towlower(left[i]) : left[i];
-		wchar_t b = ignoreCase ? towlower(right[i]) : right[i];
+		int a = i < leftCount ? PhxSortWeight(left[i], flags) : -1;
+		int b = j < rightCount ? PhxSortWeight(right[j], flags) : -1;
+		if (a == 0 || b == 0)
+		{
+			if (bySetAside == 0 && (flags & NORM_IGNORESYMBOLS) == 0 && (a != b || left[i] != right[j]))
+				bySetAside = b != 0 ? CSTR_GREATER_THAN : a != 0 ? CSTR_LESS_THAN : left[i] < right[j] ? CSTR_LESS_THAN : CSTR_GREATER_THAN;
+			i += a == 0;
+			j += b == 0;
+			continue;
+		}
 		if (a != b)
 			return a < b ? CSTR_LESS_THAN : CSTR_GREATER_THAN;
+		if (a < 0)
+			break;
+		if (byCase == 0 && left[i] != right[j] && !ignoreCase)
+			byCase = towlower(left[i]) == left[i] ? CSTR_LESS_THAN : CSTR_GREATER_THAN;
+		i++;
+		j++;
 	}
-	return leftCount == rightCount ? CSTR_EQUAL : leftCount < rightCount ? CSTR_LESS_THAN : CSTR_GREATER_THAN;
+	if (byCase != 0)
+		return byCase;
+	return bySetAside != 0 ? bySetAside : CSTR_EQUAL;
 }
 
 PHXAPI int CompareStringW(DWORD locale, DWORD flags, const wchar_t* left, int leftCount, const wchar_t* right, int rightCount)
@@ -201,9 +241,26 @@ PHXAPI int CompareStringW(DWORD locale, DWORD flags, const wchar_t* left, int le
 	return CompareStringEx(NULL, flags, left, leftCount, right, rightCount, NULL, NULL, 0);
 }
 
+// By the numbers of the code units and nothing else; without case, by those of the capital letters
 PHXAPI int CompareStringOrdinal(const wchar_t* left, int leftCount, const wchar_t* right, int rightCount, BOOL ignoreCase)
 {
-	return CompareStringEx(NULL, ignoreCase ? NORM_IGNORECASE : 0, left, leftCount, right, rightCount, NULL, NULL, 0);
+	if (left == NULL || right == NULL)
+	{
+		SetLastError(ERROR_INVALID_PARAMETER);
+		return 0;
+	}
+	if (leftCount < 0)
+		leftCount = (int)wcslen(left);
+	if (rightCount < 0)
+		rightCount = (int)wcslen(right);
+	for (int i = 0; i < leftCount && i < rightCount; i++)
+	{
+		wchar_t a = ignoreCase ? towupper(left[i]) : left[i];
+		wchar_t b = ignoreCase ? towupper(right[i]) : right[i];
+		if (a != b)
+			return a < b ? CSTR_LESS_THAN : CSTR_GREATER_THAN;
+	}
+	return leftCount == rightCount ? CSTR_EQUAL : leftCount < rightCount ? CSTR_LESS_THAN : CSTR_GREATER_THAN;
 }
 
 // The locale data programs read most: names, the number and date formats of en-US, and the code pages

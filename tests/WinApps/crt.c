@@ -168,6 +168,9 @@ static void Math(void)
 	printf("%d %d %d %d %d %d\n", isnan(NAN), isinf(INFINITY), isfinite(1.0), signbit(-0.0) != 0, isnormal(DBL_MIN / 2), fpclassify(0.0) == FP_ZERO);
 	printf("%.6g %.6g %.6g %.6g\n", (double)sinf(1.0f), (double)sqrtf(2.0f), (double)powf(2.0f, 10.0f), (double)floorf(-0.5f));
 	printf("%.10g %.10g %.10g\n", sinh(1.0), cosh(1.0), tanh(1.0));
+	printf("%.12g %.12g %.12g %.12g %.12g %.12g\n", erf(0.5), erf(-2.0), erfc(0.5), erfc(3.0), erfc(10.0), erfc(-1.0));
+	printf("%.12g %.12g %.12g %.12g %.12g %.12g\n", tgamma(5.0), tgamma(0.5), tgamma(-1.5), tgamma(10.5), tgamma(1e-5), tgamma(100.0));
+	printf("%.12g %.12g %.12g %.12g %.12g %.12g\n", _j0(2.5), _j1(2.5), _jn(3, 12.0), _y0(2.5), _y1(40.0), _yn(4, 6.0));
 }
 
 static void Time(void)

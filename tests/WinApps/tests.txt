@@ -2,7 +2,9 @@
 hello_mt.exe one "two words" three
 hello_md.exe one "two words" three
 crt.exe
+oldcrt.exe one "two words" data\*.sh "data\*.sh"
 files.exe
+text.exe
 proc.exe
 ports.exe
 seh.exe
@@ -38,3 +40,37 @@ yq_json: yq.exe -o=json .limits data\config.yaml
 yq_sum: yq.exe ".limits.memory + .limits.handles" data\config.yaml
 yq_yaml: yq.exe -p=json -o=yaml . data\items.json
 yq_missing: yq.exe .name data\nosuch.yaml
+# Programs built for msvcrt.dll, as their projects published them: zstd is MinGW's work, and jq and nasm keep to the same older habits on the newer runtime
+zstd_version: zstd.exe -V
+zstd_pack: zstd.exe -q -f -19 corpus\fox.txt -o fox.zst
+zstd_unpack: zstd.exe -d -c fox.zst
+zstd_check: zstd.exe -q -t fox.zst
+zstd_long: zstd.exe -q -f -T2 corpus\long.txt -o long.zst
+zstd_again: zstd.exe -q -d -f long.zst -o long.out
+zstd_same: rg.exe -c needle long.out
+zstd_wrong: zstd.exe -q -t corpus\fox.txt
+jq_version: jq.exe --version
+jq_get: jq.exe .a data\items.json
+jq_pretty: jq.exe . data\items.json
+jq_compact: jq.exe -c .b data\items.json
+jq_raw: jq.exe -r ".b[2]" data\items.json
+jq_keys: jq.exe -c keys data\items.json
+jq_sum: jq.exe -n -c "[1,2,3] | map(. * 2) | add"
+jq_select: jq.exe -c "[.[] | select(.age > 30) | .name]" data\people.json
+jq_sort: jq.exe -r "sort_by(.age) | .[].name" data\people.json
+jq_math: jq.exe -n -c "[(5|tgamma), (0|j0), (16|sqrt), pow(2;10)]"
+jq_encode: jq.exe -n -r "[1,2] | tostring | @base64"
+jq_missing: jq.exe . data\nosuch.json
+nasm_version: nasm.exe -v
+nasm_build: nasm.exe -f bin -o boot.bin data\boot.asm
+nasm_read: ndisasm.exe -b 16 boot.bin
+nasm_error: nasm.exe -f bin -o bad.bin data\bad.asm
+# Two of Windows' own tools, copied from this machine by build.ps1
+findstr_plain: findstr.exe /n fox corpus\fox.txt
+findstr_case: findstr.exe /i /c:"whole-word" corpus\fox.txt
+findstr_regex: findstr.exe /r /n "^The.*four" corpus\fox.txt
+findstr_files: findstr.exe /m needle corpus\fox.txt corpus\long.txt
+findstr_none: findstr.exe zebra corpus\fox.txt
+sort_plain: sort.exe corpus\fox.txt
+sort_reverse: sort.exe /r corpus\fox.txt
+sort_column: sort.exe /+5 corpus\fox.txt

@@ -323,3 +323,208 @@ PHXAPI void GetLocalTime(SYSTEMTIME* time)
 {
 	GetSystemTime(time);
 }
+
+#define DATE_LONGDATE 2
+#define CP_ACP 0
+#define DATE_YEARMONTH 8
+#define TIME_NOMINUTESORSECONDS 1
+#define TIME_NOSECONDS 2
+#define TIME_NOTIMEMARKER 4
+#define TIME_FORCE24HOURFORMAT 8
+#define PhxPictureLimit 200
+
+// The day of the week a date falls on, Monday first as the names are kept
+static int PhxWeekday(int year, int month, int day)
+{
+	static const int offsets[12] = { 0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4 };
+	year -= month < 3;
+	return (year + year / 4 - year / 100 + year / 400 + offsets[month - 1] + day + 6) % 7;
+}
+
+static int PhxPutNumber(wchar_t* out, int value, int digits)
+{
+	wchar_t reversed[12];
+	int count = 0, used = 0;
+	do
+	{
+		reversed[count++] = (wchar_t)('0' + value % 10);
+		value /= 10;
+	} while (value != 0 || count < digits);
+	while (count > 0)
+		out[used++] = reversed[--count];
+	return used;
+}
+
+static int PhxPutName(wchar_t* out, const wchar_t* name, BOOL abbreviated)
+{
+	int length = abbreviated ? 3 : (int)wcslen(name);
+	memcpy(out, name, (size_t)length * sizeof(wchar_t));
+	return length;
+}
+
+// A date or a time written to a picture: runs of the letters that stand for fields, text between quotes as it is, anything else copied; a field the flags leave out takes the separator before it along
+static int PhxFormatPicture(const SYSTEMTIME* when, const wchar_t* picture, BOOL isTime, DWORD flags, wchar_t* out, int size)
+{
+	wchar_t text[PhxPictureLimit + 48];
+	int used = 0, afterField = 0;
+	for (const wchar_t* at = picture; *at != 0 && used < PhxPictureLimit;)
+	{
+		wchar_t letter = *at;
+		int run = 0;
+		if (letter == '\'')
+		{
+			for (at++; *at != 0 && used < PhxPictureLimit; at++)
+			{
+				if (*at == '\'' && *++at != '\'')
+					break;
+				text[used++] = *at;
+			}
+			continue;
+		}
+		if (wcschr(isTime ? L"hHmst" : L"dMyg", letter) == NULL)
+		{
+			text[used++] = letter;
+			at++;
+			continue;
+		}
+		while (at[run] == letter)
+			run++;
+		at += run;
+		BOOL left = (letter == 'm' && (flags & TIME_NOMINUTESORSECONDS) != 0) || (letter == 's' && (flags & (TIME_NOMINUTESORSECONDS | TIME_NOSECONDS)) != 0) || (letter == 't' && (flags & TIME_NOTIMEMARKER) != 0);
+		if (isTime && left)
+		{
+			used = afterField;
+			continue;
+		}
+		if (letter == 'h' && (flags & TIME_FORCE24HOURFORMAT) == 0)
+			used += PhxPutNumber(text + used, when->wHour % 12 == 0 ? 12 : when->wHour % 12, run >= 2 ? 2 : 1);
+		else if (letter == 'h' || letter == 'H')
+			used += PhxPutNumber(text + used, when->wHour, run >= 2 ? 2 : 1);
+		else if (letter == 'm')
+			used += PhxPutNumber(text + used, when->wMinute, run >= 2 ? 2 : 1);
+		else if (letter == 's')
+			used += PhxPutNumber(text + used, when->wSecond, run >= 2 ? 2 : 1);
+		else if (letter == 't')
+		{
+			text[used++] = when->wHour < 12 ? 'A' : 'P';
+			if (run >= 2)
+				text[used++] = 'M';
+		}
+		else if (letter == 'd' && run <= 2)
+			used += PhxPutNumber(text + used, when->wDay, run);
+		else if (letter == 'd')
+			used += PhxPutName(text + used, s_dayNames[PhxWeekday(when->wYear, when->wMonth, when->wDay)], run == 3);
+		else if (letter == 'M' && run <= 2)
+			used += PhxPutNumber(text + used, when->wMonth, run);
+		else if (letter == 'M')
+			used += PhxPutName(text + used, s_monthNames[when->wMonth - 1], run == 3);
+		else if (letter == 'y')
+			used += PhxPutNumber(text + used, run <= 2 ? when->wYear % 100 : when->wYear, run <= 2 ? run : 4);
+		else
+			used += PhxPutName(text + used, L"A.D.", FALSE);
+		afterField = used;
+	}
+	text[used++] = 0;
+	if (size == 0)
+		return used;
+	if (out == NULL || used > size)
+	{
+		SetLastError(ERROR_INSUFFICIENT_BUFFER);
+		return 0;
+	}
+	memcpy(out, text, (size_t)used * sizeof(wchar_t));
+	return used;
+}
+
+// With no picture the flags choose among the locale's own: the short date, the long one, or the year and month
+PHXAPI int GetDateFormatW(DWORD locale, DWORD flags, const SYSTEMTIME* date, const wchar_t* format, wchar_t* out, int size)
+{
+	SYSTEMTIME now;
+	(void)locale;
+	if (date == NULL)
+	{
+		GetLocalTime(&now);
+		date = &now;
+	}
+	if (date->wMonth < 1 || date->wMonth > 12 || date->wDay < 1 || date->wDay > 31 || size < 0)
+	{
+		SetLastError(ERROR_INVALID_PARAMETER);
+		return 0;
+	}
+	if (format == NULL)
+		format = (flags & DATE_LONGDATE) != 0 ? L"dddd, MMMM d, yyyy" : (flags & DATE_YEARMONTH) != 0 ? L"MMMM yyyy" : L"M/d/yyyy";
+	return PhxFormatPicture(date, format, FALSE, flags, out, size);
+}
+
+PHXAPI int GetTimeFormatW(DWORD locale, DWORD flags, const SYSTEMTIME* time, const wchar_t* format, wchar_t* out, int size)
+{
+	SYSTEMTIME now;
+	(void)locale;
+	if (time == NULL)
+	{
+		GetLocalTime(&now);
+		time = &now;
+	}
+	if (time->wHour > 23 || time->wMinute > 59 || time->wSecond > 59 || size < 0)
+	{
+		SetLastError(ERROR_INVALID_PARAMETER);
+		return 0;
+	}
+	return PhxFormatPicture(time, format != NULL ? format : L"h:mm:ss tt", TRUE, flags, out, size);
+}
+
+PHXAPI int GetDateFormatEx(const wchar_t* locale, DWORD flags, const SYSTEMTIME* date, const wchar_t* format, wchar_t* out, int size, const wchar_t* calendar)
+{
+	(void)locale;
+	(void)calendar;
+	return GetDateFormatW(0x0409, flags, date, format, out, size);
+}
+
+PHXAPI int GetTimeFormatEx(const wchar_t* locale, DWORD flags, const SYSTEMTIME* time, const wchar_t* format, wchar_t* out, int size)
+{
+	(void)locale;
+	return GetTimeFormatW(0x0409, flags, time, format, out, size);
+}
+
+static int PhxFormatNarrow(BOOL isTime, DWORD locale, DWORD flags, const SYSTEMTIME* when, const char* format, char* out, int size)
+{
+	wchar_t wide[PhxPictureLimit + 48];
+	wchar_t* wideFormat = format != NULL ? PhxWideFromAnsi(format) : NULL;
+	int length = isTime ? GetTimeFormatW(locale, flags, when, wideFormat, wide, PhxPictureLimit + 48) : GetDateFormatW(locale, flags, when, wideFormat, wide, PhxPictureLimit + 48);
+	free(wideFormat);
+	if (length == 0)
+		return 0;
+	int written = WideCharToMultiByte(CP_ACP, 0, wide, length, out, size, NULL, NULL);
+	if (written == 0)
+		SetLastError(ERROR_INSUFFICIENT_BUFFER);
+	return written;
+}
+
+PHXAPI int GetDateFormatA(DWORD locale, DWORD flags, const SYSTEMTIME* date, const char* format, char* out, int size)
+{
+	return PhxFormatNarrow(FALSE, locale, flags, date, format, out, size);
+}
+
+PHXAPI int GetTimeFormatA(DWORD locale, DWORD flags, const SYSTEMTIME* time, const char* format, char* out, int size)
+{
+	return PhxFormatNarrow(TRUE, locale, flags, time, format, out, size);
+}
+
+// One language, so a thread's choice of another is noted as made and English stays
+PHXAPI WORD SetThreadUILanguage(WORD language)
+{
+	return language != 0 ? language : 0x0409;
+}
+
+PHXAPI WORD GetThreadUILanguage(void)
+{
+	return 0x0409;
+}
+
+PHXAPI BOOL SetThreadPreferredUILanguages(DWORD flags, const wchar_t* languages, ULONG* count)
+{
+	(void)flags;
+	if (count != NULL)
+		*count = languages != NULL && languages[0] != 0 ? 1 : 0;
+	return TRUE;
+}

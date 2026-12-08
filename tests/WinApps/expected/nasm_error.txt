@@ -1,0 +1,2 @@
+data\bad.asm:3: error: parser: instruction expected
+exit 1

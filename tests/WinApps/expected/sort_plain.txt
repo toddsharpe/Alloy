@@ -1,0 +1,5 @@
+A second line without the animal.
+Foxes are not matched by a whole-word search for fox.
+The fox returns on line four.
+The quick brown fox jumps over the lazy dog.
+exit 0

@@ -69,6 +69,7 @@ PHXAPI int* _errno(void);
 #define EINVAL 22
 #define EMFILE 24
 #define ENOSPC 28
+#define EDOM 33
 #define ERANGE 34
 #define ENOTEMPTY 41
 #define EOVERFLOW 132
@@ -110,6 +111,7 @@ int __stdio_common_vsprintf(unsigned __int64 options, char* buffer, size_t count
 
 // Startup and exit (crt_start.c)
 void PhxInitializeRuntime(void);
+void PhxInitializeOldRuntime(void);
 int _crt_atexit(_PVFV function);
 int _crt_at_quick_exit(_PVFV function);
 void PhxStartClock(void);

@@ -964,3 +964,57 @@ PVOID RtlPcToFileHeader(PVOID pc, PVOID* base)
 	*base = module != NULL ? module->Base : NULL;
 	return *base;
 }
+
+// What a delay-loaded import describes itself with, as Windows' own programs are built: the DLL's name, where its handle is kept, and the address and name tables the import's slot is one of
+typedef struct
+{
+	DWORD Attributes;
+	DWORD NameRva;
+	DWORD HandleRva;
+	DWORD AddressTableRva;
+	DWORD NameTableRva;
+	DWORD BoundTableRva;
+	DWORD UnloadTableRva;
+	DWORD TimeStamp;
+} PhxDelayDescriptor;
+
+static ULONG_PTR PhxDelayFailed(void)
+{
+	SetLastError(ERROR_PROC_NOT_FOUND);
+	return 0;
+}
+
+PHXAPI PVOID DelayLoadFailureHook(const char* dllName, const char* procedure)
+{
+	PhxLoaderLog("winhost: delay-loaded %s!%s is not implemented", dllName, (ULONG_PTR)procedure > 0xFFFF ? procedure : "(by ordinal)");
+	return (PVOID)PhxDelayFailed;
+}
+
+// An import left for its first call: the DLL is loaded then, the function found by the name or ordinal its slot has, and the slot filled so that later calls go straight there; one that cannot be found gets a function that fails
+PHXAPI PVOID ResolveDelayLoadedAPI(PVOID parentBase, const PhxDelayDescriptor* descriptor, PVOID failureDllHook, PVOID failureSystemHook, PVOID* slot, ULONG flags)
+{
+	BYTE* base = (BYTE*)parentBase;
+	const char* dllName = (const char*)(base + descriptor->NameRva);
+	size_t index = (size_t)(slot - (PVOID*)(base + descriptor->AddressTableRva));
+	ULONG64 entry = ((const ULONG64*)(base + descriptor->NameTableRva))[index];
+	const char* procedure = (entry >> 63) != 0 ? (const char*)(ULONG_PTR)(entry & 0xFFFF) : (const char*)(base + (DWORD)entry + 2);
+	HMODULE module = LoadLibraryA(dllName);
+	PVOID address = module != NULL ? GetProcAddress(module, procedure) : NULL;
+	DWORD old;
+	(void)failureDllHook;
+	(void)failureSystemHook;
+	(void)flags;
+	if (address == NULL)
+		address = DelayLoadFailureHook(dllName, procedure);
+	else if (descriptor->HandleRva != 0 && VirtualProtect(base + descriptor->HandleRva, sizeof(HMODULE), PAGE_READWRITE, &old))
+	{
+		*(HMODULE*)(base + descriptor->HandleRva) = module;
+		VirtualProtect(base + descriptor->HandleRva, sizeof(HMODULE), old, &old);
+	}
+	if (VirtualProtect(slot, sizeof(PVOID), PAGE_READWRITE, &old))
+	{
+		*slot = address;
+		VirtualProtect(slot, sizeof(PVOID), old, &old);
+	}
+	return address;
+}
