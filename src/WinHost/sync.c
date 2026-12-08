@@ -447,7 +447,9 @@ static BOOL PhxClosingHandle(HANDLE handle)
 BOOL CloseHandle(HANDLE handle)
 {
 	BOOL result;
-	if (PhxCloseOpenFile(handle, &result))
+	PhxIoHandleClosing(handle);
+	PhxPipeHandleClosing(handle);
+	if (PhxCloseOpenFile(handle, &result) || PhxCloseSection(handle, &result))
 		return result;
 	return PhxClosingHandle(handle) ? PhxBaseCloseHandle(handle) : TRUE;
 }

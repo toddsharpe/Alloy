@@ -157,7 +157,12 @@ namespace Alloy.Kernel.Arch
 				}
 
 				case Syscall.GetProcessId:
-					return process.Id;
+				{
+					// The caller's own id, or with a handle the id of the process it names
+					if (frame->A0 == 0)
+						return process.Id;
+					return process.Handles.Get(frame->A0) is KProcess named ? named.Id : Error(SyscallError.InvalidHandle);
+				}
 
 				case Syscall.OpenProcess:
 				{
@@ -320,6 +325,13 @@ namespace Alloy.Kernel.Arch
 
 				case Syscall.CloseHandle:
 					return process.Handles.Remove(frame->A0) ? 0 : Error(SyscallError.InvalidHandle);
+
+				case Syscall.DuplicateHandle:
+				{
+					// A second handle of the caller's to the same object: a file's two handles share its position, and a pipe's end closes with the last of them
+					KObject original = process.Handles.Get(frame->A0);
+					return original == null ? Error(SyscallError.InvalidHandle) : process.Handles.Add(original);
+				}
 
 				case Syscall.WaitForObject:
 				{
@@ -590,7 +602,21 @@ namespace Alloy.Kernel.Arch
 					domain = KDomain.Default;
 				}
 			}
-			KProcess child = KProcess.Create(commandLine.Slice(0, count), argument, process.CurrentDirectory, input, output, error, domain, required);
+			byte[] data = null;
+			if (info.DataLength != 0)
+			{
+				if (info.DataLength > StartInfo.MaxData)
+					return Error(SyscallError.InvalidArgument);
+				data = new byte[(int)info.DataLength];
+				if (!UserMemory.CopyFrom(data, info.Data))
+				{
+					Mm.Heap.Free(data);
+					return Error(SyscallError.InvalidPointer);
+				}
+			}
+			KProcess child = KProcess.Create(commandLine.Slice(0, count), argument, process.CurrentDirectory, input, output, error, domain, required, data);
+			if (data != null)
+				Mm.Heap.Free(data);
 			return child == null ? Error(required ? SyscallError.AccessDenied : SyscallError.NotFound) : process.Handles.Add(child);
 		}
 

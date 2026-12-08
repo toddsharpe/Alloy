@@ -51,6 +51,7 @@ if (Test-Path $winApps)
 {
 	$osWinApps = New-Item -ItemType Directory -Force (Join-Path $os 'winapps')
 	Get-ChildItem $winApps -File | Where-Object { $_.Extension -in '.exe', '.dll', '.txt' } | Copy-Item -Destination $osWinApps
+	Get-ChildItem $winApps -Directory | Where-Object { $_.Name -ne 'obj' } | Copy-Item -Destination $osWinApps -Recurse
 }
 
 # Typefaces come from the host's Windows fonts, local only like the game data; apps fall back to the 8x8 font when one is missing

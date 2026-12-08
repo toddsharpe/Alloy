@@ -636,7 +636,9 @@ typedef struct
 	ULONG64 StdError;
 	ULONG64 CommandLineLength;
 	ULONG64 ImageNameLength;
-	BYTE Reserved2[0x440 - 0x428];
+	BYTE* StartData;
+	ULONG64 StartDataLength;
+	BYTE Reserved2[0x440 - 0x438];
 	char ImageName[0xC0];
 	char CommandLine[0xB00];
 } PhxPeb;

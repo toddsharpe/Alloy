@@ -2,8 +2,9 @@
 #include "host.h"
 #include "crt.h"
 
+BOOL SetCurrentDirectoryW(const wchar_t* name);
+
 #define STILL_ACTIVE 259
-#define STARTF_USESTDHANDLES 0x100
 #define PhxMaxEnvironment 256
 
 PhxHost g_host;
@@ -327,6 +328,7 @@ PHXAPI __declspec(noreturn) void ExitThread(DWORD exitCode)
 	PhxTeb* teb = PhxCurrentTeb();
 	PhxRunModuleEntries(DLL_THREAD_DETACH);
 	PhxSyncThreadExit();
+	PhxIoThreadExit();
 	PhxDetachThread(teb);
 	PhxDetachThreadModules(teb);
 	PhxSyscall1(PhxSysExitThread, exitCode);
@@ -400,6 +402,40 @@ static void PhxBuildCommandLine(const wchar_t* programPath)
 	g_host.CommandLineA = PhxAnsiFromWide(wide);
 }
 
+// A child of another Windows program starts with what its parent's host sent: the command line exactly as CreateProcess was given it, the environment the parent chose or had, and the directory it named
+static BOOL PhxAdoptStartBlock(void)
+{
+	const PhxStartBlock* block = (const PhxStartBlock*)g_phx.Peb->StartData;
+	ULONG64 length = g_phx.Peb->StartDataLength;
+	if (block == NULL || length < sizeof(PhxStartBlock) || block->Magic != PhxStartMagic)
+		return FALSE;
+	ULONG64 chars = (ULONG64)block->CommandLineChars + block->EnvironmentChars + block->DirectoryChars;
+	if (block->CommandLineChars == 0 || block->EnvironmentChars == 0 || block->DirectoryChars == 0 || sizeof(PhxStartBlock) + chars * sizeof(wchar_t) > length)
+		return FALSE;
+	const wchar_t* line = (const wchar_t*)(block + 1);
+	const wchar_t* environment = line + block->CommandLineChars;
+	const wchar_t* directory = environment + block->EnvironmentChars;
+	if (line[block->CommandLineChars - 1] != 0 || environment[block->EnvironmentChars - 1] != 0 || directory[block->DirectoryChars - 1] != 0)
+		return FALSE;
+	g_host.CommandLineW = _wcsdup(line);
+	g_host.CommandLineA = PhxAnsiFromWide(line);
+	while (s_environmentCount > 0)
+		free(s_environment[--s_environmentCount]);
+	for (const wchar_t* entry = environment; *entry != 0 && entry < directory; entry += wcslen(entry) + 1)
+	{
+		const wchar_t* equals = wcschr(entry + 1, '=');
+		if (equals == NULL || equals - entry >= 256)
+			continue;
+		wchar_t name[256];
+		memcpy(name, entry, (size_t)(equals - entry) * sizeof(wchar_t));
+		name[equals - entry] = 0;
+		PhxSetVariable(name, equals + 1);
+	}
+	if (directory[0] != 0)
+		SetCurrentDirectoryW(directory);
+	return TRUE;
+}
+
 static void PhxSetUnicodeString(BYTE* at, const wchar_t* text)
 {
 	size_t length = wcslen(text);
@@ -452,9 +488,14 @@ int wmain(int argc, wchar_t** argv)
 	PhxInitializeSync();
 	PhxInitializeThreadPool();
 	PhxInitializeFiles();
+	PhxInitializeIo();
+	PhxInitializePipes();
+	PhxInitializeNative();
+	PhxInitializeMappings();
 	PhxInitializeModules();
 	PhxInitializeHostExceptions();
 	PhxBuildEnvironment();
+	BOOL started = PhxAdoptStartBlock();
 	if (argc < 1)
 		PhxFatal(0xC0000135, "winhost: no program to run");
 
@@ -471,7 +512,8 @@ int wmain(int argc, wchar_t** argv)
 	wchar_t* slash = wcsrchr(g_host.ProgramDirectory, '\\');
 	if (slash != NULL)
 		*slash = 0;
-	PhxBuildCommandLine(path);
+	if (!started)
+		PhxBuildCommandLine(path);
 
 	PhxModule* program = PhxLoadProgram(path);
 	if (program == NULL || program->EntryPoint == NULL || program->IsDll)

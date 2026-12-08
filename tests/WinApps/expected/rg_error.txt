@@ -1,0 +1,2 @@
+rg: nosuchdir: IO error for operation on nosuchdir: The system cannot find the file specified. (os error 2)
+exit 2

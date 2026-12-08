@@ -172,6 +172,30 @@ BOOL PhxCloseOpenFile(HANDLE handle, BOOL* result)
 	return TRUE;
 }
 
+BOOL PhxIsDiskFile(HANDLE handle)
+{
+	PhxOpenFile known;
+	return PhxFindOpenFile(handle, &known) && !known.Directory;
+}
+
+BOOL PhxOpenFilePath(HANDLE handle, wchar_t* path, BOOL* directory)
+{
+	PhxOpenFile known;
+	if (!PhxFindOpenFile(handle, &known))
+		return FALSE;
+	PhxWideCopy(path, known.Path, MAX_PATH);
+	*directory = known.Directory;
+	return TRUE;
+}
+
+// A second handle to an open file is remembered as the first is, apart from the mark for deletion, which stays with the first
+void PhxAdoptDuplicate(HANDLE source, HANDLE duplicate)
+{
+	PhxOpenFile known;
+	if (PhxFindOpenFile(source, &known))
+		PhxRememberFile(duplicate, known.Path, known.Access, known.Share, known.Directory, FALSE);
+}
+
 DWORD GetFileType(HANDLE file)
 {
 	PhxOpenFile known;

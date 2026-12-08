@@ -37,12 +37,17 @@ namespace Alloy.Apps.Init
 				Run(argument);
 				return;
 			}
-			byte[] list = File.ReadAllBytes(argument.Substring(1));
+			string path = argument.Substring(1);
+			byte[] list = File.ReadAllBytes(path);
 			if (list == null)
 			{
-				Console.WriteLine($"init: could not read {argument.Substring(1)}");
+				Console.WriteLine($"init: could not read {path}");
 				return;
 			}
+			// The commands run from the list's own directory, so a relative path in one means the same here as where the list was written
+			int slash = path.LastIndexOf('/');
+			if (slash > 0)
+				Directory.SetCurrent(path.Substring(0, slash));
 			foreach (string line in System.Text.Encoding.ASCII.GetString(list).Split('\n'))
 			{
 				string commandLine = line.Trim();

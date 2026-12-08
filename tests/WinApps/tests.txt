@@ -3,6 +3,7 @@ hello_mt.exe one "two words" three
 hello_md.exe one "two words" three
 crt.exe
 files.exe
+proc.exe
 seh.exe
 except.exe
 except_md.exe
@@ -11,3 +12,14 @@ threads.exe
 locks.exe
 usedll.exe
 aot.exe one two
+# ripgrep as its project published it (fetch.ps1), over tests\WinApps\corpus
+rg_search: rg.exe -n --sort path fox corpus
+rg_word: rg.exe -n -w -i --sort path foxes corpus
+rg_files: rg.exe --files --sort path corpus
+rg_count: rg.exe -c --sort path the corpus
+rg_glob: rg.exe -n -g *.c int corpus
+rg_map: rg.exe -n --mmap needle corpus\long.txt
+rg_threads: rg.exe -j 4 -n haystack corpus
+rg_replace: rg.exe -N -o -r "$2 $1" "(quick) (brown)" corpus\fox.txt
+rg_none: rg.exe zebra corpus
+rg_error: rg.exe fox nosuchdir

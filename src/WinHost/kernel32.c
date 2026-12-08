@@ -190,11 +190,6 @@ PHXAPI BOOL HeapValidate(HANDLE heap, DWORD flags, const void* block)
 	return TRUE;
 }
 
-PHXAPI DWORD GetProcessId(HANDLE process)
-{
-	return process == PhxCurrentProcessHandle ? GetCurrentProcessId() : 0;
-}
-
 PHXAPI DWORD GetThreadId(HANDLE thread)
 {
 	if (thread == PhxCurrentThreadHandle)

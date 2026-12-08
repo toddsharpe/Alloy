@@ -1,40 +1,62 @@
 param(
 	[switch]$Capture,
 	[switch]$NoBuild,
+	[switch]$Offline,
 	[int]$Seconds = 120,
 	[string]$Only = ''
 )
 
-# Runs the Windows test programs (tests\WinApps) on the VM and compares each one's output and exit code with what it does on Windows; -Capture records that from this machine, -Only names one test
+# Runs the Windows test programs (tests\WinApps) on the VM and compares each one's output and exit code with what it does on Windows; -Capture records that from this machine, -Only names one test, -Offline downloads nothing
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $tests = Join-Path $root 'tests\WinApps'
 $expected = Join-Path $tests 'expected'
 $apps = Join-Path $root 'build\winapps'
 
-if (-not $NoBuild) { & (Join-Path $tests 'build.ps1') -Output $apps | Out-Null }
-$commands = @(Get-Content (Join-Path $tests 'tests.txt') | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') })
-if ($Only) { $commands = @($commands | Where-Object { ($_ -split ' ')[0] -like "$Only*" }) }
+if (-not $NoBuild)
+{
+	& (Join-Path $tests 'build.ps1') -Output $apps | Out-Null
+	if (-not $Offline) { & (Join-Path $tests 'fetch.ps1') -Output $apps | Out-Null }
+}
+
+# A line of tests.txt is a command, or "name: command" when one program is run more than once; the name is the expected file's
+$all = @()
+foreach ($line in Get-Content (Join-Path $tests 'tests.txt'))
+{
+	$text = $line.Trim()
+	if (-not $text -or $text.StartsWith('#')) { continue }
+	$name = $null
+	if ($text -match '^(\w+):\s+(.+)$') { $name = $Matches[1]; $text = $Matches[2] }
+	$program = ($text -split ' ')[0]
+	if (-not $name) { $name = [IO.Path]::GetFileNameWithoutExtension($program) }
+	$all += [pscustomobject]@{ Name = $name; Program = $program; Command = $text }
+}
+if ($Only) { $all = @($all | Where-Object { $_.Name -like "$Only*" }) }
+# A published program that has not been downloaded is left out, not failed
+$commands = @()
+foreach ($test in $all)
+{
+	if (Test-Path (Join-Path $apps $test.Program)) { $commands += $test } else { "wintest: skip  $($test.Name) ($($test.Program) is not in build\winapps; tests\WinApps\fetch.ps1 downloads it)" }
+}
 if ($commands.Count -eq 0) { throw 'wintest: no tests' }
 
 if ($Capture)
 {
 	New-Item -ItemType Directory -Force $expected | Out-Null
-	foreach ($command in $commands)
+	foreach ($test in $commands)
 	{
-		$name = ($command -split ' ')[0]
 		Push-Location $apps
-		$output = & cmd.exe /c ".\$command 2>&1"
+		$output = & cmd.exe /c ".\$($test.Command) 2>&1"
 		Pop-Location
 		$lines = @($output | ForEach-Object { "$_".TrimEnd() }) + "exit $LASTEXITCODE"
-		Set-Content -Path (Join-Path $expected ([IO.Path]::ChangeExtension($name, '.txt'))) -Value $lines -Encoding ascii
-		"wintest: captured $name ($($lines.Count) lines)"
+		Set-Content -Path (Join-Path $expected "$($test.Name).txt") -Value $lines -Encoding ascii
+		"wintest: captured $($test.Name) ($($lines.Count) lines)"
 	}
 	return
 }
 
-# The VM runs the list from the disk, each command from /winapps so a program finds the DLLs beside it
-Set-Content -Path (Join-Path $apps 'tests.txt') -Value ($commands | ForEach-Object { "/winapps/$_" }) -Encoding ascii
+# The VM runs the list from the disk; init runs each command from the list's directory, so a program finds the DLLs and the files beside it
+Set-Content -Path (Join-Path $apps 'tests.txt') -Value ($commands | ForEach-Object { "/winapps/$($_.Command)" }) -Encoding ascii
 if (-not $NoBuild)
 {
 	& (Join-Path $PSScriptRoot 'build.ps1') -KernelArgs 'run=@/winapps/tests.txt' | Select-Object -Last 1
@@ -46,24 +68,26 @@ $log = Join-Path $root 'build\wintest.log'
 & (Join-Path $PSScriptRoot 'boot_test.ps1') -Seconds $Seconds -Until 'init: run done' -Log $log 6>$null | Out-Null
 $bootFailed = $LASTEXITCODE -ne 0
 
-# A program's lines are the kernel log's "[name] text" between "init: run <command>" and "init: run exited <code>"
+# A program's lines are the kernel log's "[program] text" between "init: run <command>" and "init: run exited <code>", the runs being in the list's order
 $failures = 0
-$current = $null
+$index = -1
+$program = $null
 $actual = @{}
 foreach ($line in Get-Content $log)
 {
 	$text = $line -replace '^\[[ 0-9.]+\] ', ''
-	if ($text -match '^\[init\.exe\] init: run /winapps/(\S+)') { $current = $Matches[1]; $actual[$current] = @(); continue }
-	if ($null -eq $current) { continue }
-	if ($text -match '^\[init\.exe\] init: run exited (-?\d+)') { $actual[$current] += "exit $([uint32]([int64]$Matches[1] -band 0xFFFFFFFFL))"; $current = $null; continue }
-	if ($text.StartsWith("[$current] ")) { $actual[$current] += $text.Substring($current.Length + 3).TrimEnd() }
-	elseif ($text -eq "[$current]") { $actual[$current] += '' }
+	if ($text -match '^\[init\.exe\] init: run /winapps/') { $index++; $program = $commands[$index].Program; $actual[$index] = @(); continue }
+	if ($null -eq $program) { continue }
+	if ($text -match '^\[init\.exe\] init: run exited (-?\d+)') { $actual[$index] += "exit $([uint32]([int64]$Matches[1] -band 0xFFFFFFFFL))"; $program = $null; continue }
+	if ($text.StartsWith("[$program] ")) { $actual[$index] += $text.Substring($program.Length + 3).TrimEnd() }
+	elseif ($text -eq "[$program]") { $actual[$index] += '' }
 }
-foreach ($command in $commands)
+for ($t = 0; $t -lt $commands.Count; $t++)
 {
-	$name = ($command -split ' ')[0]
-	$want = @(Get-Content (Join-Path $expected ([IO.Path]::ChangeExtension($name, '.txt'))))
-	$got = @($actual[$name])
+	$name = $commands[$t].Name
+	$file = Join-Path $expected "$name.txt"
+	$want = if (Test-Path $file) { @(Get-Content $file) } else { @('(no expected output recorded)') }
+	$got = @($actual[$t])
 	$difference = Compare-Object $want $got -SyncWindow 0
 	if ($null -eq $difference -and $want.Count -eq $got.Count) { "wintest: pass  $name"; continue }
 	$failures++

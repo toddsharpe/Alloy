@@ -52,6 +52,7 @@ namespace Alloy.Abi
 		SetCurrentDirectory = 0x40C,
 
 		CloseHandle = 0x500,
+		DuplicateHandle = 0x501,
 
 		WaitForObject = 0x600,
 		CreateEvent = 0x601,
@@ -99,14 +100,18 @@ namespace Alloy.Abi
 		AccessDenied = 10,
 	}
 
-	// CreateProcess's optional fourth argument: handles of the caller's that become the child's standard streams (0 for none), StartFlags, and a domain to start in
+	// CreateProcess's optional fourth argument: handles of the caller's that become the child's standard streams (0 for none), StartFlags, a domain to start in, and bytes the child finds in its own memory through its process block (how a Windows program's command line and environment travel)
 	public struct StartInfo
 	{
+		public const ulong MaxData = 1 << 20;
+
 		public ulong StdInput;
 		public ulong StdOutput;
 		public ulong StdError;
 		public ulong Flags;
 		public ulong Domain;
+		public ulong Data;
+		public ulong DataLength;
 	}
 
 	// Where a new process's image goes: with no flag and no domain, the kernel's default domain if the image is domain-safe, else its own address space

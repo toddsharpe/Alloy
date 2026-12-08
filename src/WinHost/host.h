@@ -16,6 +16,26 @@ typedef unsigned int UINT;
 typedef DWORD* PDWORD;
 
 #define MAX_PATH 260
+#define STATUS_PENDING 0x103
+#define ERROR_ACCESS_DENIED 5
+#define ERROR_READ_FAULT 30
+#define ERROR_DISK_FULL 112
+#define STARTF_USESTDHANDLES 0x100
+
+typedef struct { ULONG_PTR Internal; ULONG_PTR InternalHigh; DWORD Offset; DWORD OffsetHigh; HANDLE hEvent; } OVERLAPPED;
+typedef struct { union { NTSTATUS Status; PVOID Pointer; }; ULONG_PTR Information; } IO_STATUS_BLOCK;
+typedef struct { USHORT Length; USHORT MaximumLength; wchar_t* Buffer; } UNICODE_STRING;
+typedef struct { ULONG Length; HANDLE RootDirectory; UNICODE_STRING* ObjectName; ULONG Attributes; PVOID SecurityDescriptor; PVOID SecurityQualityOfService; } OBJECT_ATTRIBUTES;
+
+// What a host hands the host of a child it starts, through the kernel's start data: after this header three runs of UTF-16, each with its terminator (the command line, the environment block, the directory to start in or nothing)
+#define PhxStartMagic 0x54535457
+typedef struct
+{
+	DWORD Magic;
+	DWORD CommandLineChars;
+	DWORD EnvironmentChars;
+	DWORD DirectoryChars;
+} PhxStartBlock;
 
 // PE32+ on disk and in memory (winnt.h), the fields the loader reads
 typedef struct
@@ -167,6 +187,30 @@ void PhxAttachThreadModules(PhxTeb* teb);
 void PhxDetachThreadModules(PhxTeb* teb);
 const char* PhxOrdinalName(const char* dll, DWORD ordinal);
 
+typedef struct
+{
+	DWORD dwFileAttributes;
+	FILETIME ftCreationTime;
+	FILETIME ftLastAccessTime;
+	FILETIME ftLastWriteTime;
+	DWORD nFileSizeHigh;
+	DWORD nFileSizeLow;
+	DWORD dwReserved0;
+	DWORD dwReserved1;
+	wchar_t cFileName[MAX_PATH];
+	wchar_t cAlternateFileName[14];
+} WIN32_FIND_DATAW;
+
+typedef struct
+{
+	DWORD dwFileAttributes;
+	FILETIME ftCreationTime;
+	FILETIME ftLastAccessTime;
+	FILETIME ftLastWriteTime;
+	DWORD nFileSizeHigh;
+	DWORD nFileSizeLow;
+} WIN32_FILE_ATTRIBUTE_DATA;
+
 // Paths (path.c): Windows names to the kernel's and back, C: being the Alloy root
 int PhxPathToAlloy(const wchar_t* path, char* out, int capacity);
 int PhxPathToWindows(const char* path, wchar_t* out, int capacity);
@@ -198,6 +242,29 @@ BOOL PhxSharingAllows(const wchar_t* name, DWORD access, DWORD share);
 void PhxRememberFile(HANDLE handle, const wchar_t* name, DWORD access, DWORD share, BOOL directory, BOOL deleteOnClose);
 BOOL PhxCloseOpenFile(HANDLE handle, BOOL* result);
 BOOL PhxDirectoryIsEmpty(const wchar_t* name);
+BOOL PhxIsDiskFile(HANDLE handle);
+BOOL PhxOpenFilePath(HANDLE handle, wchar_t* path, BOOL* directory);
+void PhxAdoptDuplicate(HANDLE source, HANDLE duplicate);
+
+// Reads, writes and alertable waits (io.c), the native calls (native.c), mappings (mapping.c)
+void PhxInitializeIo(void);
+void PhxIoThreadExit(void);
+void PhxIoHandleClosing(HANDLE handle);
+void PhxMarkAsync(HANDLE handle);
+BOOL PhxIsAsync(HANDLE handle);
+PHXAPI BOOL CreatePipe(HANDLE* read, HANDLE* write, PVOID attributes, DWORD size);
+DWORD PhxBaseWaitForMultipleObjectsEx(DWORD count, const HANDLE* handles, BOOL waitAll, DWORD milliseconds, BOOL alertable);
+void PhxInitializePipes(void);
+HANDLE PhxPipeWriteSide(HANDLE handle);
+const wchar_t* PhxPipeName(const wchar_t* name);
+HANDLE PhxOpenNamedPipe(const wchar_t* pipeName, DWORD flags);
+void PhxPipeHandleClosing(HANDLE handle);
+void PhxInitializeNative(void);
+PHXAPI DWORD RtlNtStatusToDosError(NTSTATUS status);
+NTSTATUS PhxStatusFromError(DWORD error);
+void PhxInitializeMappings(void);
+BOOL PhxCloseSection(HANDLE handle, BOOL* result);
+BOOL PhxDuplicateSection(HANDLE source, HANDLE duplicate);
 
 // Locks and waits (sync.c)
 void PhxInitializeSync(void);
@@ -231,6 +298,8 @@ ULONG64 PhxDueFromFileTime(LONGLONG due);
 #define PhxSysCreateMutex 0x607
 #define PhxSysReleaseMutex 0x608
 #define PhxSysCreateProcess 0x201
+#define PhxSysOpenProcess 0x203
+#define PhxSysDuplicateHandle 0x501
 #define PhxSysOpenFile 0x400
 #define PhxSysSeekFile 0x402
 #define PhxSysGetFileSize 0x403

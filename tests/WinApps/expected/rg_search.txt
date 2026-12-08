@@ -1,0 +1,6 @@
+corpus\fox.txt:1:The quick brown fox jumps over the lazy dog.
+corpus\fox.txt:3:Foxes are not matched by a whole-word search for fox.
+corpus\fox.txt:4:The fox returns on line four.
+corpus\notes\todo.md:3:- feed the fox
+corpus\src\main.rs:3:    let animal = "fox";
+exit 0

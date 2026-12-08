@@ -161,6 +161,8 @@ namespace Alloy.Abi
 		public const int StdError = 0x410;
 		public const int CommandLineLength = 0x418;
 		public const int ImageNameLength = 0x420;
+		public const int StartData = 0x428;
+		public const int StartDataLength = 0x430;
 		public const int ImageName = 0x440;
 		public const int MaxImageName = 0xC0;
 		public const int CommandLine = 0x500;
