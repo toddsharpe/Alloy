@@ -20,6 +20,7 @@ $programs = @(
 	@("crt.exe", "crt.c", "/MD"),
 	@("files.exe", "files.c", "/MD"),
 	@("proc.exe", "proc.c", "/MD"),
+	@("ports.exe", "ports.c ws2_32.lib", "/MD"),
 	@("seh.exe", "seh.c", "/MT"),
 	@("except.exe", "except.cpp", "/MT /EHsc"),
 	@("except_md.exe", "except.cpp", "/MD /EHsc"),
@@ -42,6 +43,7 @@ $lines += "copy /y `"$objects\aot\aot.exe`" `"$Output\aot.exe`" >nul"
 $lines += "for %%f in (msvcp140.dll vcruntime140.dll vcruntime140_1.dll) do copy /y `"%VCToolsRedistDir%x64\Microsoft.VC143.CRT\%%f`" `"$Output\%%f`" >nul || exit /b 1"
 # The files the programs search and read go beside them, the same tree on Windows and on the VM
 $lines += "robocopy `"$PSScriptRoot\corpus`" `"$Output\corpus`" /mir /njh /njs /ndl /nfl /np >nul & if errorlevel 8 exit /b 1"
+$lines += "robocopy `"$PSScriptRoot\data`" `"$Output\data`" /mir /njh /njs /ndl /nfl /np >nul & if errorlevel 8 exit /b 1"
 $batch = Join-Path $objects "build.cmd"
 Set-Content -Path $batch -Value $lines -Encoding ascii
 & cmd.exe /c $batch

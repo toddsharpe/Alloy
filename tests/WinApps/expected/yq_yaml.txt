@@ -1,0 +1,6 @@
+a: 1
+b:
+  - true
+  - null
+  - x
+exit 0

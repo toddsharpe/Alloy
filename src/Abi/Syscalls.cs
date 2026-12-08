@@ -134,7 +134,7 @@ namespace Alloy.Abi
 		public ulong VirtualSize;
 		public NameBytes Name;
 		public uint Domain;
-		public uint Reserved;
+		public uint Parent;
 		public ulong CpuTicks;
 	}
 

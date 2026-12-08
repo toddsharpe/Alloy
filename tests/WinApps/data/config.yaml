@@ -1,0 +1,9 @@
+name: alloy
+version: 3
+features:
+  - loader
+  - threads
+  - pipes
+limits:
+  memory: 512
+  handles: 64

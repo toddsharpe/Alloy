@@ -4,6 +4,7 @@ hello_md.exe one "two words" three
 crt.exe
 files.exe
 proc.exe
+ports.exe
 seh.exe
 except.exe
 except_md.exe
@@ -23,3 +24,17 @@ rg_threads: rg.exe -j 4 -n haystack corpus
 rg_replace: rg.exe -N -o -r "$2 $1" "(quick) (brown)" corpus\fox.txt
 rg_none: rg.exe zebra corpus
 rg_error: rg.exe fox nosuchdir
+# Two Go programs as their projects published them, over tests\WinApps\data: shfmt formats shell scripts and yq reads YAML and JSON
+shfmt_version: shfmt.exe --version
+shfmt_print: shfmt.exe data\messy.sh
+shfmt_list: shfmt.exe -l data
+shfmt_diff: shfmt.exe -d data\messy.sh
+shfmt_indent: shfmt.exe -i 2 -ci data\case.sh
+shfmt_error: shfmt.exe data\broken.sh
+yq_get: yq.exe .name data\config.yaml
+yq_item: yq.exe ".features[1]" data\config.yaml
+yq_length: yq.exe ".features | length" data\config.yaml
+yq_json: yq.exe -o=json .limits data\config.yaml
+yq_sum: yq.exe ".limits.memory + .limits.handles" data\config.yaml
+yq_yaml: yq.exe -p=json -o=yaml . data\items.json
+yq_missing: yq.exe .name data\nosuch.yaml

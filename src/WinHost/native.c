@@ -2,7 +2,6 @@
 #include "host.h"
 #include "crt.h"
 
-#define STATUS_SUCCESS 0
 #define STATUS_UNSUCCESSFUL 0xC0000001
 #define STATUS_INVALID_INFO_CLASS 0xC0000003
 #define STATUS_INFO_LENGTH_MISMATCH 0xC0000004
@@ -55,6 +54,32 @@ PHXAPI DWORD RtlNtStatusToDosError(NTSTATUS status)
 			return s_statuses[i].Error;
 	}
 	return status >= 0 ? 0 : 317;
+}
+
+// The process block, which Go's runtime writes a flag into as it does on Windows; the byte it sets is one Alloy does not use
+PHXAPI PVOID RtlGetCurrentPeb(void)
+{
+	return g_phx.Peb;
+}
+
+// The native waits: a time is 100 ns units, negative from now, and a missing one is forever
+static DWORD PhxNativeTimeout(const LONGLONG* time)
+{
+	if (time == NULL)
+		return INFINITE;
+	LONGLONG units = *time < 0 ? -*time : 0;
+	return (DWORD)((units + 9999) / 10000);
+}
+
+PHXAPI NTSTATUS NtWaitForSingleObject(HANDLE handle, BOOLEAN alertable, const LONGLONG* time)
+{
+	DWORD result = WaitForSingleObjectEx(handle, PhxNativeTimeout(time), alertable);
+	return result == WAIT_FAILED ? PhxStatusFromError(GetLastError()) : (NTSTATUS)result;
+}
+
+PHXAPI NTSTATUS NtDelayExecution(BOOLEAN alertable, const LONGLONG* time)
+{
+	return SleepEx(PhxNativeTimeout(time), alertable) != 0 ? (NTSTATUS)0xC0 : STATUS_SUCCESS;
 }
 
 PHXAPI DWORD RtlNtStatusToDosErrorNoTeb(NTSTATUS status)
@@ -327,6 +352,12 @@ PHXAPI NTSTATUS NtQueryInformationFile(HANDLE file, IO_STATUS_BLOCK* status, PVO
 	{
 		if (!SetFilePointerEx(file, 0, (LONGLONG*)buffer, 1))
 			result = PhxStatusFromError(GetLastError());
+	}
+	else if (information == 16 && length >= 4)
+	{
+		// The mode says whether the handle waits for its I/O (FILE_SYNCHRONOUS_IO_NONALERT), which is how Go tells an overlapped handle it was given
+		*(ULONG*)buffer = PhxIsAsync(file) ? 0 : 0x20;
+		length = 4;
 	}
 	else if (win32 < 0 || win32 == 3 || win32 == 4 || win32 == 21)
 	{

@@ -274,11 +274,11 @@ PVOID PhxFindModuleExport(PhxModule* module, const char* name, DWORD ordinal)
 	return PhxFindExportIn(module, name, ordinal, 0);
 }
 
-// Imports by ordinal from a DLL the host stands in for need that DLL's ordinal table; none has one yet
+// Imports by ordinal from a DLL the host stands in for need that DLL's ordinal table; Winsock is the one whose import library binds that way
 const char* PhxOrdinalName(const char* dll, DWORD ordinal)
 {
-	(void)dll;
-	(void)ordinal;
+	if (_strnicmp(dll, "ws2_32", 6) == 0 || _strnicmp(dll, "wsock32", 7) == 0)
+		return PhxWinsockOrdinalName(ordinal);
 	return NULL;
 }
 

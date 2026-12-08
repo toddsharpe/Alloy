@@ -1,0 +1,2 @@
+data\broken.sh:2:6: reached EOF without closing quote `"`
+exit 1

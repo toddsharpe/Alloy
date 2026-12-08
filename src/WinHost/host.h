@@ -16,6 +16,7 @@ typedef unsigned int UINT;
 typedef DWORD* PDWORD;
 
 #define MAX_PATH 260
+#define STATUS_SUCCESS 0
 #define STATUS_PENDING 0x103
 #define ERROR_ACCESS_DENIED 5
 #define ERROR_READ_FAULT 30
@@ -186,6 +187,7 @@ void PhxRunModuleEntries(DWORD reason);
 void PhxAttachThreadModules(PhxTeb* teb);
 void PhxDetachThreadModules(PhxTeb* teb);
 const char* PhxOrdinalName(const char* dll, DWORD ordinal);
+const char* PhxWinsockOrdinalName(DWORD ordinal);
 
 typedef struct
 {
@@ -263,6 +265,12 @@ void PhxInitializeNative(void);
 PHXAPI DWORD RtlNtStatusToDosError(NTSTATUS status);
 NTSTATUS PhxStatusFromError(DWORD error);
 void PhxInitializeMappings(void);
+void PhxInitializePorts(void);
+PHXAPI BOOL GetOverlappedResultEx(HANDLE file, OVERLAPPED* overlapped, DWORD* bytes, DWORD milliseconds, BOOL alertable);
+void PhxPostCompletion(HANDLE file, OVERLAPPED* overlapped, DWORD bytes, BOOL atOnce);
+void PhxPortHandleClosing(HANDLE handle);
+void PhxInitializeSnapshots(void);
+void PhxSnapshotHandleClosing(HANDLE handle);
 BOOL PhxCloseSection(HANDLE handle, BOOL* result);
 BOOL PhxDuplicateSection(HANDLE source, HANDLE duplicate);
 

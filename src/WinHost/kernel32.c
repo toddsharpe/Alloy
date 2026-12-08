@@ -234,6 +234,57 @@ PHXAPI BOOL IsWow64Process2(HANDLE process, USHORT* processMachine, USHORT* nati
 	return TRUE;
 }
 
+// Scheduling is the kernel's own, so the boost a wake gives a thread on Windows is neither on nor off
+PHXAPI BOOL SetProcessPriorityBoost(HANDLE process, BOOL disable)
+{
+	(void)process;
+	(void)disable;
+	return TRUE;
+}
+
+// Nothing reports errors to Microsoft from here, so the flags that steer that are kept and that is all
+static DWORD s_werFlags;
+
+PHXAPI LONG WerGetFlags(HANDLE process, DWORD* flags)
+{
+	(void)process;
+	*flags = s_werFlags;
+	return 0;
+}
+
+PHXAPI LONG WerSetFlags(DWORD flags)
+{
+	s_werFlags = flags;
+	return 0;
+}
+
+// The multimedia timer's resolution is asked for by programs that want short sleeps; the kernel's tick is what it is, so only the count is kept, for the end that must have a beginning
+#define TIMERR_NOCANDO 97
+static volatile LONG s_timerPeriods;
+
+PHXAPI UINT timeBeginPeriod(UINT period)
+{
+	if (period == 0)
+		return TIMERR_NOCANDO;
+	_InterlockedIncrement(&s_timerPeriods);
+	return 0;
+}
+
+PHXAPI UINT timeEndPeriod(UINT period)
+{
+	for (LONG count = s_timerPeriods; period != 0 && count > 0; count = s_timerPeriods)
+	{
+		if (_InterlockedCompareExchange(&s_timerPeriods, count - 1, count) == count)
+			return 0;
+	}
+	return TIMERR_NOCANDO;
+}
+
+PHXAPI DWORD timeGetTime(void)
+{
+	return (DWORD)GetTickCount64();
+}
+
 // A thread's name is kept nowhere yet
 PHXAPI LONG SetThreadDescription(HANDLE thread, const wchar_t* description)
 {
