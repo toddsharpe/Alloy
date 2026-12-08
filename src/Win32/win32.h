@@ -651,7 +651,7 @@ static __forceinline PhxTeb* PhxCurrentTeb(void)
 // Pseudo handles: Windows' values for the current process and thread, and one for output that goes to the kernel log
 #define PhxCurrentProcessHandle ((HANDLE)(LONG_PTR)-1)
 #define PhxCurrentThreadHandle ((HANDLE)(LONG_PTR)-2)
-#define PhxLogHandle ((HANDLE)(ULONG_PTR)0x4C4F47)
+#define PhxLogHandle ((HANDLE)(ULONG_PTR)0x4C4F4700)
 #define PhxImageModule ((HMODULE)g_phx.ImageBase)
 #define PhxSystemModule ((HMODULE)&g_phx)
 

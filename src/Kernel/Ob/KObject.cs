@@ -25,19 +25,21 @@ namespace Alloy.Kernel.Ob
 		}
 	}
 
-	// Per-process handles: small integers indexing a growable table; 0 is never a valid handle
-	// The process's threads use it from several processors at once, so a lock covers the table; a reference is dropped outside it, since closing an object may wait
+	// Per-process handles: multiples of four that index a growable table, as the handles of Windows are, whose programs keep flags of their own in the two low bits and expect them passed over; 0 is never a valid handle. The process's threads use it from several processors at once, so a lock covers the table; a reference is dropped outside it, since closing an object may wait
 	internal sealed class HandleTable
 	{
 		private KObject[] _objects = new KObject[16];
 		private SpinLock _lock;
+
+		// A handle is its slot in the table shifted past the two bits a program may use
+		private const int TagBits = 2;
 
 		public long Add(KObject value)
 		{
 			ulong flags = _lock.Acquire();
 			long handle = AddLocked(value);
 			_lock.Release(flags);
-			return handle;
+			return handle << TagBits;
 		}
 
 		private long AddLocked(KObject value)
@@ -65,6 +67,7 @@ namespace Alloy.Kernel.Ob
 
 		public KObject Get(ulong handle)
 		{
+			handle >>= TagBits;
 			ulong flags = _lock.Acquire();
 			KObject value = handle != 0 && handle < (ulong)_objects.Length ? _objects[handle] : null;
 			_lock.Release(flags);
@@ -73,6 +76,7 @@ namespace Alloy.Kernel.Ob
 
 		public bool Remove(ulong handle)
 		{
+			handle >>= TagBits;
 			ulong flags = _lock.Acquire();
 			KObject value = handle != 0 && handle < (ulong)_objects.Length ? _objects[handle] : null;
 			if (value != null)

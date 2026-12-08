@@ -444,9 +444,12 @@ static BOOL PhxClosingHandle(HANDLE handle)
 	return close;
 }
 
+// The two low bits of a handle are the program's own, so what the host remembers of a handle is found without them
 BOOL CloseHandle(HANDLE handle)
 {
 	BOOL result;
+	if (handle != PhxCurrentProcessHandle && handle != PhxCurrentThreadHandle)
+		handle = (HANDLE)((ULONG_PTR)handle & ~(ULONG_PTR)3);
 	PhxIoHandleClosing(handle);
 	PhxPipeHandleClosing(handle);
 	PhxPortHandleClosing(handle);
