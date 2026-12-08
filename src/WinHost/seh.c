@@ -303,6 +303,7 @@ static void PhxReportUnhandled(EXCEPTION_RECORD* record, CONTEXT* context)
 
 __declspec(noreturn) static void PhxTerminateUnhandled(EXCEPTION_RECORD* record, CONTEXT* context)
 {
+	PhxFlushStreams();
 	PhxReportUnhandled(record, context);
 	PhxSyscall1(PhxSysExitProcess, (ULONG64)record->ExceptionCode);
 	for (;;)
@@ -591,6 +592,11 @@ PHXAPI int __C_specific_handler(EXCEPTION_RECORD* record, PVOID frame, CONTEXT* 
 		RtlUnwindEx(frame, (PVOID)(imageBase + scope->JumpTarget), record, (PVOID)(ULONG_PTR)record->ExceptionCode, dispatch->ContextRecord, dispatch->HistoryTable);
 	}
 	return ExceptionContinueSearch;
+}
+
+PHXAPI int __C_specific_handler_noexcept(EXCEPTION_RECORD* record, PVOID frame, CONTEXT* context, DISPATCHER_CONTEXT* dispatch)
+{
+	return __C_specific_handler(record, frame, context, dispatch);
 }
 
 // Walks the caller's frames with the unwinder, across every module

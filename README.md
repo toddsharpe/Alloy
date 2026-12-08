@@ -71,6 +71,8 @@ Alloy runs unmodified Windows x64 console programs. When the file a process is c
 
 What works today is what a program linked with a static C runtime needs: C and C++ built with `/MT`, including structured exceptions (faults reach `__except` filters, `__finally` blocks run, `longjmp` unwinds) and C++ exceptions through frames with destructors, threads with `__declspec(thread)` data, DLLs loaded by import or by `LoadLibrary`, files and directories, the environment and the command line.
 
+A program that links the C runtime as a DLL (`/MD`) gets it from the host too, which exports the Universal C runtime's names under `ucrtbase.dll` and the `api-ms-win-crt-*` sets: startup and exit in the order the real one keeps (thread-local destructors, `atexit`, streams, DLLs), `argv` parsed by Microsoft's quoting rules, the environment, `printf` in all its forms for narrow and wide text with floating point converted exactly, `FILE` streams with text mode, `strtod` rounded correctly from any number of digits, the string, character, multibyte and conversion functions, `qsort`, `rand` with Microsoft's generator, the math library, `strftime` and the calendar, signals, `setjmp`, and `_beginthreadex`. A stock .NET program published with NativeAOT for Windows starts on this and prints its greeting.
+
 `scripts\wintest.ps1` builds the programs in `tests\WinApps` with the stock MSVC tools, runs them on the VM and compares each one's output and exit code with what the same binary printed on Windows (`-Capture` records that).
 
 ## Requirements

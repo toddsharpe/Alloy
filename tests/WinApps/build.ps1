@@ -17,6 +17,7 @@ New-Item -ItemType Directory -Force $objects | Out-Null
 $programs = @(
 	@("hello_mt.exe", "hello.c", "/MT"),
 	@("hello_md.exe", "hello.c", "/MD"),
+	@("crt.exe", "crt.c", "/MD"),
 	@("seh.exe", "seh.c", "/MT"),
 	@("except.exe", "except.cpp", "/MT /EHsc"),
 	@("except_md.exe", "except.cpp", "/MD /EHsc"),

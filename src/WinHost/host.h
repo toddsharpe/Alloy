@@ -148,6 +148,11 @@ typedef struct
 
 extern PhxHost g_host;
 
+// The environment (host.c)
+PHXAPI wchar_t* GetEnvironmentStringsW(void);
+PHXAPI BOOL FreeEnvironmentStringsW(wchar_t* block);
+PHXAPI BOOL SetEnvironmentVariableW(const wchar_t* name, const wchar_t* value);
+
 // Modules (module.c)
 void PhxInitializeModules(void);
 PhxModule* PhxLoadProgram(const wchar_t* path);

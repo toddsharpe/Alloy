@@ -2,6 +2,7 @@
 #pragma once
 
 typedef unsigned short wint_t;
+typedef unsigned __int64 uintptr_t;
 typedef int errno_t;
 typedef __int64 __time64_t;
 
@@ -64,5 +65,45 @@ PHXAPI int* _errno(void);
 #define EILSEQ 42
 #define STRUNCATE 80
 
-// Formatting with the layer's PhxFormatV, for the host's own messages
+// Formatting for the host's own text, by the printf programs get: always terminated, and the length is what was written
 int PhxFormat(char* buffer, size_t capacity, const char* format, ...);
+
+// printf's engine (crt_printf.c): an output takes units of the kind it says it is, chars or wchar_ts, and counts them
+typedef struct PhxOutput
+{
+	void (*Write)(struct PhxOutput* output, const void* units, size_t count);
+	BOOL Wide;
+	int Total;
+} PhxOutput;
+
+int PhxPrintf(PhxOutput* output, BOOL wideFormat, const void* format, va_list arguments, unsigned __int64 options);
+
+// Streams (crt_stdio.c); PhxStreamWrite and PhxStreamPrinted are called with the stream locked
+typedef struct PhxStream FILE;
+PHXAPI FILE* __acrt_iob_func(unsigned index);
+#define stdin (__acrt_iob_func(0))
+#define stdout (__acrt_iob_func(1))
+#define stderr (__acrt_iob_func(2))
+void PhxInitializeStreams(void);
+void PhxLockStream(FILE* stream);
+void PhxUnlockStream(FILE* stream);
+size_t PhxStreamWrite(FILE* stream, const void* bytes, size_t count);
+void PhxStreamPrinted(FILE* stream);
+void PhxFlushStreams(void);
+PHXAPI int fputs(const char* text, FILE* stream);
+PHXAPI int fflush(FILE* stream);
+int __stdio_common_vsprintf(unsigned __int64 options, char* buffer, size_t count, const char* format, PVOID locale, va_list arguments);
+
+// Startup and exit (crt_start.c)
+void PhxInitializeRuntime(void);
+int _crt_atexit(_PVFV function);
+int _crt_at_quick_exit(_PVFV function);
+void PhxStartClock(void);
+PHXAPI void _cexit(void);
+PHXAPI __declspec(noreturn) void exit(int code);
+PHXAPI __declspec(noreturn) void _exit(int code);
+
+// Numbers (crt_convert.c)
+PHXAPI double strtod(const char* text, char** end);
+PHXAPI long strtol(const char* text, char** end, int base);
+PHXAPI __int64 strtoll(const char* text, char** end, int base);
