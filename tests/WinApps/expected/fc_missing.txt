@@ -1,0 +1,4 @@
+Comparing files CORPUS\fox.txt and CORPUS\NOSUCH.TXT
+FC: cannot open CORPUS\NOSUCH.TXT - No such file or folder
+
+exit 2

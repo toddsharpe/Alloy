@@ -31,6 +31,8 @@
 
 HANDLE CreateFileW(const wchar_t* name, DWORD access, DWORD share, PVOID security, DWORD disposition, DWORD flags, HANDLE template);
 BOOL CreateDirectoryW(const wchar_t* name, PVOID security);
+BOOL RemoveDirectoryW(const wchar_t* name);
+BOOL DeleteFileW(const wchar_t* name);
 DWORD GetFileAttributesW(const wchar_t* name);
 BOOL GetFileInformationByHandleEx(HANDLE file, int information, PVOID buffer, DWORD size);
 BOOL SetFileInformationByHandle(HANDLE file, int information, PVOID buffer, DWORD size);
@@ -249,6 +251,17 @@ PHXAPI NTSTATUS NtCreateFile(HANDLE* handle, DWORD access, OBJECT_ATTRIBUTES* at
 PHXAPI NTSTATUS NtOpenFile(HANDLE* handle, DWORD access, OBJECT_ATTRIBUTES* attributes, IO_STATUS_BLOCK* status, ULONG share, ULONG options)
 {
 	return NtCreateFile(handle, access, attributes, status, NULL, 0, share, 1, options, NULL, 0);
+}
+
+// A file or an empty directory removed by its native name
+PHXAPI NTSTATUS NtDeleteFile(OBJECT_ATTRIBUTES* attributes)
+{
+	wchar_t path[MAX_PATH];
+	if (attributes == NULL || !PhxNativePath(attributes, path))
+		return (NTSTATUS)STATUS_OBJECT_NAME_INVALID;
+	DWORD existing = GetFileAttributesW(path);
+	BOOL isDirectory = existing != INVALID_FILE_ATTRIBUTES && (existing & FILE_ATTRIBUTE_DIRECTORY) != 0;
+	return (isDirectory ? RemoveDirectoryW(path) : DeleteFileW(path)) ? STATUS_SUCCESS : PhxStatusFromError(GetLastError());
 }
 
 // A pipe with no name under the pipe file system, as Rust's standard library makes the pipes to a child: the server's end reads if it asked to, and without a synchronous option its reads may be left pending

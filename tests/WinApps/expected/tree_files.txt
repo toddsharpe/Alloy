@@ -1,0 +1,14 @@
+|   .gitattributes
+|   .ignore
+|   fox.txt
+|   long.txt
+|   skipped.txt
+|
++---notes
+|       todo.md
+|
+\---src
+        lib.c
+        main.rs
+ECHO is on.
+exit 0

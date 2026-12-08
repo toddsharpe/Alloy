@@ -1,0 +1,6 @@
+
+---------- CORPUS\FOX.TXT
+[1]The quick brown fox jumps over the lazy dog.
+[3]Foxes are not matched by a whole-word search for fox.
+[4]The fox returns on line four.
+exit 0

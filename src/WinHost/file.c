@@ -466,6 +466,14 @@ PHXAPI HANDLE FindFirstFileExW(const wchar_t* name, int level, WIN32_FIND_DATAW*
 	int length = PhxPathToAlloy(full, path, sizeof(path));
 	DWORD capacity = 64;
 	find->Entries = (PhxDirectoryEntry*)malloc(capacity * sizeof(PhxDirectoryEntry));
+	// Every directory but a root holds itself and its parent on Windows, first in the listing; a program that walks a tree looks for them, and dir shows them
+	for (int dot = 1; dot <= 2 && wcslen(full) > 3; dot++)
+	{
+		PhxDirectoryEntry* entry = &find->Entries[find->Count++];
+		memset(entry, 0, sizeof(PhxDirectoryEntry));
+		memset(entry->Name, '.', (size_t)dot);
+		entry->Directory = 1;
+	}
 	PhxDirectoryListing listing = { 0, 0, 0 };
 	// The kernel gives a directory a few names at a time and none when there are no more
 	for (;;)

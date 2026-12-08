@@ -1,0 +1,4 @@
+Comparing data\tidy.sh and data\case.sh...
+Files are different sizes.
+
+exit 1

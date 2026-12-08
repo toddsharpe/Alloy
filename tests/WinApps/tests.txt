@@ -111,3 +111,21 @@ cmd_forf: cmd.exe /c "for /f "tokens=1* delims=:" %a in ('findstr.exe /n lazy co
 cmd_group: cmd.exe /c "(echo pear& echo apple& echo mango) | sort.exe"
 cmd_bare: cmd.exe /c data\called one two
 shell: shell.exe
+find_count: find.exe /c "fox" corpus\fox.txt
+find_lines: find.exe /n /i "FOX" corpus\fox.txt
+find_not: find.exe /v "fox" corpus\fox.txt
+find_two: find.exe "line" corpus\fox.txt corpus\skipped.txt
+find_missing: find.exe "fox" corpus\nosuch.txt
+find_pipe: cmd.exe /c "type corpus\fox.txt | find.exe /c /v """
+find_help: find.exe /?
+fc_same: fc.exe corpus\fox.txt corpus\fox.txt
+fc_differ: fc.exe /n data\tidy.sh data\messy.sh
+fc_binary: fc.exe /b corpus\fox.txt corpus\skipped.txt
+fc_missing: fc.exe corpus\fox.txt corpus\nosuch.txt
+more_pipe: cmd.exe /c "type corpus\fox.txt | more.com"
+tree_files: cmd.exe /c "for /f "skip=3 delims=" %l in ('tree.com corpus /f /a') do @echo %l"
+attrib_file: cmd.exe /c "for /f "tokens=1" %a in ('attrib.exe corpus\fox.txt') do @echo attributes %a"
+attrib_missing: attrib.exe corpus\nosuch.txt
+comp_same: comp.exe /m corpus\fox.txt corpus\fox.txt
+comp_differ: comp.exe /m /a data\tidy.sh data\case.sh
+cmd_dots: cmd.exe /c "dir /a:d corpus | findstr.exe DIR | find.exe /c /v """

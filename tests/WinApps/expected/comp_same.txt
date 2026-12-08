@@ -1,0 +1,4 @@
+Comparing corpus\fox.txt and corpus\fox.txt...
+Files compare OK
+
+exit 0

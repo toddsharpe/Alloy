@@ -50,7 +50,7 @@ $winApps = Join-Path $build 'winapps'
 if (Test-Path $winApps)
 {
 	$osWinApps = New-Item -ItemType Directory -Force (Join-Path $os 'winapps')
-	Get-ChildItem $winApps -File | Where-Object { $_.Extension -in '.exe', '.dll', '.txt' } | Copy-Item -Destination $osWinApps
+	Get-ChildItem $winApps -File | Where-Object { $_.Extension -in '.exe', '.dll', '.com', '.txt' } | Copy-Item -Destination $osWinApps
 	Get-ChildItem $winApps -Directory | Where-Object { $_.Name -ne 'obj' } | Copy-Item -Destination $osWinApps -Recurse
 }
 
