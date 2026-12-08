@@ -83,6 +83,8 @@ Go programs run too, which asks for different things. Go's clock reads the page 
 
 `scripts\wintest.ps1` builds the programs in `tests\WinApps` with the stock MSVC tools, runs them on the VM and compares each one's output and exit code with what the same binary printed on Windows (`-Capture` records that). `tests\WinApps\fetch.ps1` downloads the published programs the tests also run (ripgrep, shfmt and yq, each checked against a pinned SHA-256) into `build\winapps`; they are not in the repository, a test whose program is absent is skipped, and `-Offline` downloads nothing.
 
+Whether a program has a chance can be asked before it is run. `dotnet run --project tools\ImportCheck -- program.exe` reads the program's import tables and says which functions the host does not have, resolving each DLL as the host's loader would: the host for the system's names, a file for a DLL the program brings, which is then checked too. `-guess` adds the system functions the image merely names, which a program that calls `GetProcAddress` (Go, .NET) may look up as it runs. It reads files and runs nothing, and exits with 1 when something is missing.
+
 ## Requirements
 
 - Windows with Hyper-V; being in the Hyper-V Administrators group is enough, no elevation
@@ -119,6 +121,7 @@ scripts\wintest.ps1                                     # Windows programs on th
 | `src/Root` | Files that go at the Alloy partition's root; `build.ps1` adds `bin` and Doom's data |
 | `external` | MetalOS.Doom, the doomgeneric port |
 | `tools/BuildImage` | Builds the VHDX: a FAT32 EFI system partition from `build\esp` and a FAT32 Alloy partition from `build\os` |
+| `tools/ImportCheck` | Lists the imports of a Windows program that `winhost.exe` does not provide |
 | `tools/PageProbe` | Loads real pages on the host through the SDK's web stack |
 | `tests/Alloy.Tests` | Host tests over code shared with the images |
 | `tests/WinApps` | Windows programs built for Windows, and what each prints there; `scripts\wintest.ps1` runs them on the VM |
