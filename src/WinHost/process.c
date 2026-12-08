@@ -123,6 +123,12 @@ static size_t PhxBlockLength(const wchar_t* block)
 	return length + 1;
 }
 
+static BOOL PhxIsScript(const wchar_t* path)
+{
+	const wchar_t* extension = wcsrchr(path, '.');
+	return extension != NULL && (_wcsicmp(extension, L".cmd") == 0 || _wcsicmp(extension, L".bat") == 0);
+}
+
 static ULONG64 PhxInheritable(HANDLE handle)
 {
 	return handle == NULL || handle == INVALID_HANDLE_VALUE || handle == PhxLogHandle || handle == PhxCurrentProcessHandle || handle == PhxCurrentThreadHandle ? 0 : (ULONG64)handle;
@@ -139,6 +145,30 @@ PHXAPI BOOL CreateProcessW(const wchar_t* application, wchar_t* commandLine, PVO
 	{
 		SetLastError(ERROR_FILE_NOT_FOUND);
 		return FALSE;
+	}
+	// A script is run by the command interpreter ComSpec names, which is given the whole line in quotes after /c, as Windows runs one
+	if (PhxIsScript(program))
+	{
+		wchar_t processor[MAX_PATH];
+		DWORD named = GetEnvironmentVariableW(L"ComSpec", processor, MAX_PATH);
+		if (named == 0 || named >= MAX_PATH || PhxIsScript(processor) || !PhxIsProgramFile(processor))
+		{
+			SetLastError(ERROR_FILE_NOT_FOUND);
+			return FALSE;
+		}
+		const wchar_t* script = commandLine != NULL ? commandLine : application;
+		const wchar_t* quote = commandLine != NULL ? L"" : L"\"";
+		wchar_t* scriptLine = (wchar_t*)malloc((wcslen(processor) + wcslen(script) + 16) * sizeof(wchar_t));
+		wcscpy(scriptLine, L"\"");
+		wcscat(scriptLine, processor);
+		wcscat(scriptLine, L"\" /c \"");
+		wcscat(scriptLine, quote);
+		wcscat(scriptLine, script);
+		wcscat(scriptLine, quote);
+		wcscat(scriptLine, L"\"");
+		BOOL created = CreateProcessW(processor, scriptLine, processAttributes, threadAttributes, inheritHandles, flags, environment, directory, startup, information);
+		free(scriptLine);
+		return created;
 	}
 	int lineLength = PhxPathToAlloy(program, line, PhxMaxKernelLine);
 	if (lineLength <= 0)

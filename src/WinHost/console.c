@@ -79,10 +79,20 @@ PHXAPI BOOL SetConsoleOutputCP(UINT codePage)
 // A second handle to what a handle names, in this process: the kernel's for its own objects, and the host's records follow for the files and mappings it knows
 BOOL DuplicateHandle(HANDLE sourceProcess, HANDLE source, HANDLE targetProcess, HANDLE* target, DWORD access, BOOL inherit, DWORD options)
 {
-	(void)sourceProcess;
-	(void)targetProcess;
 	(void)access;
 	(void)inherit;
+	BOOL fromHere = sourceProcess == PhxCurrentProcessHandle || PhxSyscall1(PhxSysGetProcessId, sourceProcess) == (LONG64)GetCurrentProcessId();
+	BOOL toHere = target == NULL || targetProcess == PhxCurrentProcessHandle || PhxSyscall1(PhxSysGetProcessId, targetProcess) == (LONG64)GetCurrentProcessId();
+	// Another process's handles are out of reach. Closing one there, which is how a shell takes back what a child inherited, has nothing to close: a child here is given its three streams and no more
+	if (!fromHere && target == NULL && (options & 1) != 0)
+		return TRUE;
+	if (!fromHere || !toHere)
+	{
+		SetLastError(ERROR_ACCESS_DENIED);
+		return FALSE;
+	}
+	if (target == NULL)
+		return (options & 1) == 0 || CloseHandle(source);
 	LONG64 handle;
 	if (source == PhxLogHandle)
 		handle = (LONG64)(ULONG_PTR)PhxLogHandle;
@@ -106,8 +116,7 @@ BOOL DuplicateHandle(HANDLE sourceProcess, HANDLE source, HANDLE targetProcess, 
 		if ((options & 1) != 0)
 			CloseHandle(source);
 	}
-	if (target != NULL)
-		*target = (HANDLE)handle;
+	*target = (HANDLE)handle;
 	return TRUE;
 }
 

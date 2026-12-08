@@ -68,7 +68,9 @@ $log = Join-Path $root 'build\wintest.log'
 & (Join-Path $PSScriptRoot 'boot_test.ps1') -Seconds $Seconds -Until 'init: run done' -Log $log 6>$null | Out-Null
 $bootFailed = $LASTEXITCODE -ne 0
 
-# A program's lines are the kernel log's "[program] text" between "init: run <command>" and "init: run exited <code>", the runs being in the list's order
+# A run's lines are the kernel log's "[program] text" between "init: run <command>" and "init: run exited <code>", the runs being in the list's order. The program may be any in build\winapps, since a test may start others (a command interpreter does little else), and never one of the system's own
+$started = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+Get-ChildItem $apps -File | ForEach-Object { [void]$started.Add($_.Name) }
 $failures = 0
 $index = -1
 $program = $null
@@ -79,8 +81,7 @@ foreach ($line in Get-Content $log)
 	if ($text -match '^\[init\.exe\] init: run /winapps/') { $index++; $program = $commands[$index].Program; $actual[$index] = @(); continue }
 	if ($null -eq $program) { continue }
 	if ($text -match '^\[init\.exe\] init: run exited (-?\d+)') { $actual[$index] += "exit $([uint32]([int64]$Matches[1] -band 0xFFFFFFFFL))"; $program = $null; continue }
-	if ($text.StartsWith("[$program] ")) { $actual[$index] += $text.Substring($program.Length + 3).TrimEnd() }
-	elseif ($text -eq "[$program]") { $actual[$index] += '' }
+	if ($text -match '^\[([^\]]+)\](?: (.*))?$' -and $started.Contains($Matches[1])) { $actual[$index] += "$($Matches[2])".TrimEnd() }
 }
 for ($t = 0; $t -lt $commands.Count; $t++)
 {

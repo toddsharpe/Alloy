@@ -127,8 +127,24 @@ internal static class Program
 		return image;
 	}
 
-	// The host binds a name to the function it keeps for that one DLL, dll$name, before the one every DLL shares
-	private static bool HostHas(string dll, string name) => s_host.Contains(BaseName(dll).ToLowerInvariant() + "$" + name) || s_host.Contains(name);
+	// The host binds a name to the function it keeps for that one DLL, dll$name, before the one every DLL shares; the UCRT's _o_ names are the plain ones; and what the C runtime's names still lack comes from Microsoft's C++ runtime DLLs when they are beside the program
+	private static bool HostHas(string dll, string name, string directory = null)
+	{
+		if (s_host.Contains(BaseName(dll).ToLowerInvariant() + "$" + name) || s_host.Contains(name))
+			return true;
+		if (name.StartsWith("_o_", StringComparison.Ordinal) && HostHas(dll, name.Substring(3), directory))
+			return true;
+		bool runtime = dll.StartsWith("api-ms-win-crt-", StringComparison.OrdinalIgnoreCase) || dll.StartsWith("ucrtbase", StringComparison.OrdinalIgnoreCase) || dll.StartsWith("msvcrt", StringComparison.OrdinalIgnoreCase);
+		if (!runtime || directory == null)
+			return false;
+		foreach (string library in new[] { "vcruntime140.dll", "vcruntime140_1.dll" })
+		{
+			PeImage image = File.Exists(Path.Combine(directory, library)) ? PeImage.Load(Path.Combine(directory, library)) : null;
+			if (image != null && image.ExportNames.Contains(name))
+				return true;
+		}
+		return false;
+	}
 
 	private static int Check(string path, Queue<string> queue)
 	{
@@ -170,14 +186,14 @@ internal static class Program
 				string name = import.Name;
 				if (name == null)
 				{
-					// Only Winsock's ordinals are known to the host; the name comes from this machine's copy of the DLL
+					// Only the ordinals of Winsock and of the lockdown policy are known to the host; the name comes from this machine's copy of the DLL
 					PeImage real = SystemImage(file);
 					string known = real != null && real.OrdinalNames.TryGetValue(import.Ordinal, out string found) ? found : null;
-					bool winsock = s_names.Equals(BaseName(file), "ws2_32") || s_names.Equals(BaseName(file), "wsock32");
+					bool winsock = s_names.Equals(BaseName(file), "ws2_32") || s_names.Equals(BaseName(file), "wsock32") || s_names.Equals(BaseName(file), "wldp");
 					if (!winsock || known == null || !HostHas(file, known))
 						problem = "#" + import.Ordinal + (known != null ? " (" + known + (winsock ? ")" : ", by ordinal, which the host binds for Winsock only)") : "");
 				}
-				else if (!HostHas(file, name))
+				else if (!HostHas(file, name, amongSystem ? null : directory))
 				{
 					problem = name;
 				}

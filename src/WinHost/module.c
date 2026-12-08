@@ -37,7 +37,7 @@ static const char* const s_builtinNames[] =
 {
 	"kernel32", "kernelbase", "ntdll", "advapi32", "user32", "gdi32", "shell32", "ole32", "oleaut32", "combase", "bcrypt", "bcryptprimitives", "crypt32", "cryptbase",
 	"msvcrt", "ucrtbase", "vcruntime140", "vcruntime140_1", "psapi", "version", "winmm", "userenv", "shlwapi", "ws2_32", "wsock32", "mswsock", "iphlpapi", "secur32", "sspicli",
-	"netapi32", "powrprof", "dbghelp", "imm32", "comctl32", "comdlg32", "rpcrt4", "dnsapi", "winhttp", "wininet", "setupapi", "wintrust", "uxtheme", "dwmapi", "profapi", "ntmarta",
+	"netapi32", "powrprof", "dbghelp", "imm32", "comctl32", "comdlg32", "rpcrt4", "dnsapi", "winhttp", "wininet", "setupapi", "wintrust", "uxtheme", "dwmapi", "profapi", "ntmarta", "wldp",
 };
 
 // Never a file, whatever the program ships: these are the system itself
@@ -274,19 +274,52 @@ PVOID PhxFindModuleExport(PhxModule* module, const char* name, DWORD ordinal)
 	return PhxFindExportIn(module, name, ordinal, 0);
 }
 
-// Imports by ordinal from a DLL the host stands in for need that DLL's ordinal table; Winsock is the one whose import library binds that way
+// Imports by ordinal from a DLL the host stands in for need that DLL's ordinal table: Winsock is the one whose import library binds that way, and the command interpreter asks the lockdown policy two questions by number
 const char* PhxOrdinalName(const char* dll, DWORD ordinal)
 {
 	if (_strnicmp(dll, "ws2_32", 6) == 0 || _strnicmp(dll, "wsock32", 7) == 0)
 		return PhxWinsockOrdinalName(ordinal);
+	if (_strnicmp(dll, "wldp", 4) == 0)
+		return ordinal == 2 ? "WldpCanExecuteFile" : ordinal == 10 ? "WldpGetApplicationSettingBoolean" : NULL;
 	return NULL;
 }
 
-// In the host a function may have one version for one DLL, exported as dll$name, ahead of the one every DLL shares
+// The C++ exception runtime (the frame handlers, the throw, run-time types) is Microsoft's own when its DLLs are on the disk: Windows' components take those functions from the C runtime, which carries a copy, and the host has none of its own
+static PVOID PhxFindInCppRuntime(const char* dll, const char* name)
+{
+	static const wchar_t* const libraries[] = { L"vcruntime140.dll", L"vcruntime140_1.dll" };
+	if (_strnicmp(dll, "api-ms-win-crt-", 15) != 0 && _strnicmp(dll, "ucrtbase", 8) != 0 && _strnicmp(dll, "msvcrt", 6) != 0)
+		return NULL;
+	for (int i = 0; i < 2; i++)
+	{
+		PhxModule* library = PhxLoadModule(libraries[i], g_host.ProgramDirectory, TRUE);
+		PVOID address = library != NULL && library != &s_hostModule ? PhxFindExportIn(library, name, 0, 0) : NULL;
+		if (address != NULL)
+			return address;
+	}
+	return NULL;
+}
+
+// What a throw leaves for the code that catches it (the exception in flight, how many are) is kept by the runtime that threw, so these come from the same DLLs as the throw when they are there
+static BOOL PhxIsExceptionState(const char* name)
+{
+	static const char* const names[] = { "__current_exception", "__current_exception_context", "__processing_throw", "__uncaught_exception", "__uncaught_exceptions" };
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+	{
+		if (strcmp(name, names[i]) == 0)
+			return TRUE;
+	}
+	return FALSE;
+}
+
+// In the host a function may have one version for one DLL, exported as dll$name, ahead of the one every DLL shares. The names the UCRT keeps for Windows' own components, _o_ and the plain name, are the plain functions
 static PVOID PhxFindBuiltin(const char* dll, const char* name)
 {
 	char qualified[200];
 	size_t length = 0;
+	PVOID thrower = PhxIsExceptionState(name) ? PhxFindInCppRuntime(dll, name) : NULL;
+	if (thrower != NULL)
+		return thrower;
 	while (dll[length] != 0 && dll[length] != '.' && length < 60)
 	{
 		char c = dll[length];
@@ -301,7 +334,10 @@ static PVOID PhxFindBuiltin(const char* dll, const char* name)
 		if (address != NULL)
 			return address;
 	}
-	return PhxFindExportIn(&s_hostModule, name, 0, 0);
+	PVOID shared = PhxFindExportIn(&s_hostModule, name, 0, 0);
+	if (shared == NULL && name[0] == '_' && name[1] == 'o' && name[2] == '_')
+		shared = PhxFindBuiltin(dll, name + 3);
+	return shared != NULL ? shared : PhxFindInCppRuntime(dll, name);
 }
 
 static LONG64 PhxReadAt(LONG64 file, ULONG64 offset, BYTE* buffer, SIZE_T count)
@@ -999,7 +1035,8 @@ PHXAPI PVOID ResolveDelayLoadedAPI(PVOID parentBase, const PhxDelayDescriptor* d
 	ULONG64 entry = ((const ULONG64*)(base + descriptor->NameTableRva))[index];
 	const char* procedure = (entry >> 63) != 0 ? (const char*)(ULONG_PTR)(entry & 0xFFFF) : (const char*)(base + (DWORD)entry + 2);
 	HMODULE module = LoadLibraryA(dllName);
-	PVOID address = module != NULL ? GetProcAddress(module, procedure) : NULL;
+	const char* known = (ULONG_PTR)procedure <= 0xFFFF && PhxFindModuleByHandle(module) == &s_hostModule ? PhxOrdinalName(dllName, (DWORD)(ULONG_PTR)procedure) : NULL;
+	PVOID address = module != NULL ? GetProcAddress(module, known != NULL ? known : procedure) : NULL;
 	DWORD old;
 	(void)failureDllHook;
 	(void)failureSystemHook;

@@ -3,8 +3,10 @@
 #include "crt.h"
 
 BOOL SetCurrentDirectoryW(const wchar_t* name);
+DWORD GetFileAttributesW(const wchar_t* name);
 
 #define STILL_ACTIVE 259
+#define INVALID_FILE_ATTRIBUTES 0xFFFFFFFF
 #define PhxMaxEnvironment 256
 
 PhxHost g_host;
@@ -82,7 +84,7 @@ static void PhxBuildEnvironment(void)
 	{
 		{ L"SystemRoot", L"C:\\Windows" }, { L"windir", L"C:\\Windows" }, { L"SystemDrive", L"C:" }, { L"HOMEDRIVE", L"C:" }, { L"HOMEPATH", L"\\home" }, { L"USERPROFILE", L"C:\\home" },
 		{ L"APPDATA", L"C:\\home\\AppData\\Roaming" }, { L"LOCALAPPDATA", L"C:\\home\\AppData\\Local" }, { L"ProgramData", L"C:\\ProgramData" }, { L"ProgramFiles", L"C:\\Program Files" },
-		{ L"TEMP", L"C:\\tmp" }, { L"TMP", L"C:\\tmp" }, { L"Path", L"C:\\bin;C:\\Windows\\System32" }, { L"PATHEXT", L".COM;.EXE" }, { L"ComSpec", L"C:\\bin\\cmd.exe" },
+		{ L"TEMP", L"C:\\tmp" }, { L"TMP", L"C:\\tmp" }, { L"Path", L"C:\\bin;C:\\Windows\\System32" }, { L"PATHEXT", L".COM;.EXE;.BAT;.CMD" }, { L"ComSpec", L"C:\\bin\\cmd.exe" },
 		{ L"OS", L"Windows_NT" }, { L"COMPUTERNAME", L"ALLOY" }, { L"USERNAME", L"alloy" }, { L"USERDOMAIN", L"ALLOY" }, { L"PROCESSOR_ARCHITECTURE", L"AMD64" },
 	};
 	InitializeCriticalSection(&s_environmentLock);
@@ -96,6 +98,19 @@ static void PhxBuildEnvironment(void)
 		processors[digits] = (wchar_t)text[digits];
 	processors[digits] = 0;
 	PhxSetVariable(L"NUMBER_OF_PROCESSORS", processors);
+}
+
+// The command interpreter is the file ComSpec names. Alloy ships none, so where that names nothing and a cmd.exe sits beside the program being run, ComSpec is made to name that one
+static void PhxChooseCommandProcessor(void)
+{
+	int index = PhxFindVariable(L"ComSpec", 7);
+	wchar_t beside[MAX_PATH];
+	if ((index >= 0 && GetFileAttributesW(s_environment[index] + 8) != INVALID_FILE_ATTRIBUTES) || wcslen(g_host.ProgramDirectory) + 9 >= MAX_PATH)
+		return;
+	wcscpy(beside, g_host.ProgramDirectory);
+	wcscat(beside, L"\\cmd.exe");
+	if (GetFileAttributesW(beside) != INVALID_FILE_ATTRIBUTES)
+		PhxSetVariable(L"ComSpec", beside);
 }
 
 DWORD GetEnvironmentVariableW(const wchar_t* name, wchar_t* buffer, DWORD size)
@@ -202,6 +217,26 @@ PHXAPI wchar_t* GetEnvironmentStringsW(void)
 PHXAPI BOOL FreeEnvironmentStringsW(wchar_t* block)
 {
 	free(block);
+	return TRUE;
+}
+
+// The whole environment at once, from a block of NAME=value entries that ends with an empty one: a command interpreter puts one back this way when a script's local changes end
+PHXAPI BOOL SetEnvironmentStringsW(wchar_t* block)
+{
+	if (block == NULL)
+	{
+		SetLastError(ERROR_INVALID_PARAMETER);
+		return FALSE;
+	}
+	EnterCriticalSection(&s_environmentLock);
+	while (s_environmentCount > 0)
+		free(s_environment[--s_environmentCount]);
+	for (const wchar_t* entry = block; *entry != 0 && s_environmentCount < PhxMaxEnvironment; entry += wcslen(entry) + 1)
+	{
+		if (wcschr(entry + 1, '=') != NULL)
+			s_environment[s_environmentCount++] = _wcsdup(entry);
+	}
+	LeaveCriticalSection(&s_environmentLock);
 	return TRUE;
 }
 
@@ -515,6 +550,7 @@ int wmain(int argc, wchar_t** argv)
 	wchar_t* slash = wcsrchr(g_host.ProgramDirectory, '\\');
 	if (slash != NULL)
 		*slash = 0;
+	PhxChooseCommandProcessor();
 	if (!started)
 		PhxBuildCommandLine(path);
 
