@@ -180,12 +180,24 @@ char* PhxAnsiFromWide(const wchar_t* text);
 
 // The layer's functions the host stands in for, under the names base.h gives them, for the cases the host hands on
 HANDLE PhxBaseCreateThread(PVOID attributes, SIZE_T stackSize, LPTHREAD_START_ROUTINE start, PVOID parameter, DWORD flags, DWORD* threadId);
+BOOL PhxBaseCloseHandle(HANDLE handle);
+HANDLE PhxBaseCreateEventW(PVOID attributes, BOOL manualReset, BOOL initialState, const wchar_t* name);
+DWORD PhxBaseGetFileType(HANDLE file);
 void PhxBaseRtlRestoreContext(CONTEXT* context, EXCEPTION_RECORD* record);
 
 // Exceptions (seh.c, host.asm)
 void PhxInitializeHostExceptions(void);
 RUNTIME_FUNCTION* PhxLookupDynamicFunction(DWORD64 pc, DWORD64* imageBase);
 PVOID PhxCallOnContext(PVOID (*callback)(EXCEPTION_RECORD*, CONTEXT*), EXCEPTION_RECORD* record, CONTEXT* context);
+
+// Files (file.c) and what the host remembers of the handles CreateFileW gave out (fileinfo.c)
+BOOL PhxStat(const char* path, int length, ULONG64* size, BOOL* directory);
+void PhxSetFileTimes(FILETIME* creation, FILETIME* access, FILETIME* write);
+void PhxInitializeFiles(void);
+BOOL PhxSharingAllows(const wchar_t* name, DWORD access, DWORD share);
+void PhxRememberFile(HANDLE handle, const wchar_t* name, DWORD access, DWORD share, BOOL directory, BOOL deleteOnClose);
+BOOL PhxCloseOpenFile(HANDLE handle, BOOL* result);
+BOOL PhxDirectoryIsEmpty(const wchar_t* name);
 
 // Locks and waits (sync.c)
 void PhxInitializeSync(void);

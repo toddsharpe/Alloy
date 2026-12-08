@@ -495,3 +495,23 @@ PHXAPI void _lock_locales(void)
 PHXAPI void _unlock_locales(void)
 {
 }
+
+// The count of characters in a string no longer than a limit, which the C++ library asks for by this name
+PHXAPI size_t __strncnt(const char* text, size_t count)
+{
+	return strnlen(text, count);
+}
+
+static int (*s_newHandler)(size_t size);
+
+// operator new calls the handler when malloc has nothing, and tries again for as long as the handler says it freed something
+PHXAPI PVOID _set_new_handler(int (*handler)(size_t size))
+{
+	return _InterlockedExchangePointer((void* volatile*)&s_newHandler, (void*)handler);
+}
+
+int _callnewh(size_t size)
+{
+	int (*handler)(size_t size) = s_newHandler;
+	return handler != NULL ? handler(size) : 0;
+}

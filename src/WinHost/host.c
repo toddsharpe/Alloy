@@ -451,6 +451,7 @@ int wmain(int argc, wchar_t** argv)
 {
 	PhxInitializeSync();
 	PhxInitializeThreadPool();
+	PhxInitializeFiles();
 	PhxInitializeModules();
 	PhxInitializeHostExceptions();
 	PhxBuildEnvironment();

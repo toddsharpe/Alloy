@@ -65,10 +65,13 @@ PHXAPI int* _errno(void);
 #define ENOMEM 12
 #define EACCES 13
 #define EEXIST 17
+#define ENOTDIR 20
 #define EINVAL 22
 #define EMFILE 24
 #define ENOSPC 28
 #define ERANGE 34
+#define ENOTEMPTY 41
+#define EOVERFLOW 132
 #define EILSEQ 42
 #define STRUNCATE 80
 

@@ -488,3 +488,46 @@ PHXAPI errno_t _get_tzname(size_t* length, char* buffer, size_t size, int index)
 	memcpy(buffer, name, *length);
 	return 0;
 }
+
+// What the C++ library's locale asks the C runtime for: the names of days and months in one string, each short name then the long one after a colon, and the time names as a block it only hands back to _Strftime
+PHXAPI char* _Getdays(void)
+{
+	return _strdup(":Sun:Sunday:Mon:Monday:Tue:Tuesday:Wed:Wednesday:Thu:Thursday:Fri:Friday:Sat:Saturday");
+}
+
+PHXAPI char* _Getmonths(void)
+{
+	return _strdup(":Jan:January:Feb:February:Mar:March:Apr:April:May:May:Jun:June:Jul:July:Aug:August:Sep:September:Oct:October:Nov:November:Dec:December");
+}
+
+PHXAPI wchar_t* _W_Getdays(void)
+{
+	return _wcsdup(L":Sun:Sunday:Mon:Monday:Tue:Tuesday:Wed:Wednesday:Thu:Thursday:Fri:Friday:Sat:Saturday");
+}
+
+PHXAPI wchar_t* _W_Getmonths(void)
+{
+	return _wcsdup(L":Jan:January:Feb:February:Mar:March:Apr:April:May:May:Jun:June:Jul:July:Aug:August:Sep:September:Oct:October:Nov:November:Dec:December");
+}
+
+PHXAPI void* _Gettnames(void)
+{
+	return calloc(1, 16);
+}
+
+PHXAPI void* _W_Gettnames(void)
+{
+	return calloc(1, 16);
+}
+
+PHXAPI size_t _Strftime(char* buffer, size_t size, const char* format, const PhxTm* tm, void* names)
+{
+	(void)names;
+	return strftime(buffer, size, format, tm);
+}
+
+PHXAPI size_t _Wcsftime(wchar_t* buffer, size_t size, const wchar_t* format, const PhxTm* tm, void* names)
+{
+	(void)names;
+	return wcsftime(buffer, size, format, tm);
+}

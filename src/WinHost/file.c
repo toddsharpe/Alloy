@@ -5,6 +5,9 @@
 #define GENERIC_READ 0x80000000
 #define GENERIC_WRITE 0x40000000
 #define GENERIC_ALL 0x10000000
+#define GENERIC_EXECUTE 0x20000000
+#define FILE_EXECUTE 0x20
+#define DELETE 0x10000
 #define FILE_READ_DATA 0x1
 #define FILE_WRITE_DATA 0x2
 #define FILE_APPEND_DATA 0x4
@@ -13,6 +16,8 @@
 #define OPEN_EXISTING 3
 #define OPEN_ALWAYS 4
 #define TRUNCATE_EXISTING 5
+#define FILE_FLAG_BACKUP_SEMANTICS 0x02000000
+#define FILE_FLAG_DELETE_ON_CLOSE 0x04000000
 #define FILE_ATTRIBUTE_DIRECTORY 0x10
 #define FILE_ATTRIBUTE_ARCHIVE 0x20
 #define INVALID_FILE_ATTRIBUTES 0xFFFFFFFF
@@ -21,9 +26,12 @@
 #define ERROR_PATH_NOT_FOUND 3
 #define ERROR_ACCESS_DENIED 5
 #define ERROR_NO_MORE_FILES 18
+#define ERROR_SHARING_VIOLATION 32
 #define ERROR_FILE_EXISTS 80
 #define ERROR_ALREADY_EXISTS 183
 #define ERROR_NEGATIVE_SEEK 131
+#define ERROR_DIR_NOT_EMPTY 145
+#define ERROR_DIRECTORY 267
 #define PhxFindMagic 0x444E4946
 #define PhxFileTime 134116992000000000ull
 
@@ -62,7 +70,7 @@ typedef struct
 } PhxFind;
 
 // The kernel keeps no file times yet: every file dates from the start of 2026
-static void PhxSetFileTimes(FILETIME* creation, FILETIME* access, FILETIME* write)
+void PhxSetFileTimes(FILETIME* creation, FILETIME* access, FILETIME* write)
 {
 	FILETIME time = { (DWORD)PhxFileTime, (DWORD)(PhxFileTime >> 32) };
 	*creation = time;
@@ -71,7 +79,7 @@ static void PhxSetFileTimes(FILETIME* creation, FILETIME* access, FILETIME* writ
 }
 
 // Whether a path names something, and what: a directory lists, a file opens
-static BOOL PhxStat(const char* path, int length, ULONG64* size, BOOL* directory)
+BOOL PhxStat(const char* path, int length, ULONG64* size, BOOL* directory)
 {
 	PhxDirectoryEntry entry;
 	PhxDirectoryListing listing = { (ULONG64)&entry, 1, 0 };
@@ -93,9 +101,7 @@ static BOOL PhxStat(const char* path, int length, ULONG64* size, BOOL* directory
 
 PHXAPI HANDLE CreateFileW(const wchar_t* name, DWORD access, DWORD share, PVOID security, DWORD disposition, DWORD flags, HANDLE template)
 {
-	(void)share;
 	(void)security;
-	(void)flags;
 	(void)template;
 	char path[MAX_PATH];
 	int length = PhxPathToAlloy(name, path, sizeof(path));
@@ -107,6 +113,26 @@ PHXAPI HANDLE CreateFileW(const wchar_t* name, DWORD access, DWORD share, PVOID 
 	ULONG64 size;
 	BOOL directory;
 	BOOL exists = PhxStat(path, length, &size, &directory);
+	// What the handle may do, in the share mode's bits: an open that asks only about the file shares with anything
+	DWORD uses = ((access & (GENERIC_READ | GENERIC_EXECUTE | GENERIC_ALL | FILE_READ_DATA | FILE_EXECUTE)) != 0 ? 1 : 0) | ((access & (GENERIC_WRITE | GENERIC_ALL | FILE_WRITE_DATA | FILE_APPEND_DATA)) != 0 ? 2 : 0) | ((access & (DELETE | GENERIC_ALL)) != 0 ? 4 : 0);
+	if (exists && !PhxSharingAllows(name, uses, share))
+	{
+		SetLastError(ERROR_SHARING_VIOLATION);
+		return INVALID_HANDLE_VALUE;
+	}
+	// A directory opens only to be asked about, which the backup flag says is wanted; the kernel opens files alone, so its handle is an event standing in
+	if (exists && directory && (flags & FILE_FLAG_BACKUP_SEMANTICS) != 0 && (disposition == OPEN_EXISTING || disposition == OPEN_ALWAYS))
+	{
+		HANDLE handle = PhxBaseCreateEventW(NULL, TRUE, FALSE, NULL);
+		if (handle == NULL)
+		{
+			SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+			return INVALID_HANDLE_VALUE;
+		}
+		PhxRememberFile(handle, name, uses, share, TRUE, FALSE);
+		SetLastError(disposition == OPEN_ALWAYS ? ERROR_ALREADY_EXISTS : ERROR_SUCCESS);
+		return handle;
+	}
 	if ((exists && directory) || (exists && disposition == CREATE_NEW) || (!exists && (disposition == OPEN_EXISTING || disposition == TRUNCATE_EXISTING)))
 	{
 		SetLastError(exists && directory ? ERROR_ACCESS_DENIED : exists ? ERROR_FILE_EXISTS : ERROR_FILE_NOT_FOUND);
@@ -130,6 +156,7 @@ PHXAPI HANDLE CreateFileW(const wchar_t* name, DWORD access, DWORD share, PVOID 
 		SetLastError(exists ? ERROR_ACCESS_DENIED : ERROR_PATH_NOT_FOUND);
 		return INVALID_HANDLE_VALUE;
 	}
+	PhxRememberFile((HANDLE)file, name, uses, share, FALSE, (flags & FILE_FLAG_DELETE_ON_CLOSE) != 0);
 	SetLastError(exists && (disposition == CREATE_ALWAYS || disposition == OPEN_ALWAYS) ? ERROR_ALREADY_EXISTS : ERROR_SUCCESS);
 	return (HANDLE)file;
 }
@@ -238,16 +265,47 @@ PHXAPI BOOL GetFileAttributesExW(const wchar_t* name, int level, WIN32_FILE_ATTR
 	return TRUE;
 }
 
-PHXAPI BOOL DeleteFileW(const wchar_t* name)
+// How many names a directory holds, up to one, or less than nothing when the path is no directory
+static LONG64 PhxFirstEntry(const char* path, int length)
+{
+	PhxDirectoryEntry entry;
+	PhxDirectoryListing listing = { (ULONG64)&entry, 1, 0 };
+	return PhxSyscall3(PhxSysListDirectory, path, length, &listing);
+}
+
+BOOL PhxDirectoryIsEmpty(const wchar_t* name)
 {
 	char path[MAX_PATH];
 	int length = PhxPathToAlloy(name, path, sizeof(path));
-	if (length <= 0 || PhxSyscall2(PhxSysDeleteFile, path, length) != 0)
-	{
-		SetLastError(ERROR_FILE_NOT_FOUND);
-		return FALSE;
-	}
-	return TRUE;
+	return length > 0 && PhxFirstEntry(path, length) == 0;
+}
+
+// A file is deleted as a file and a directory removed as a directory, and only an empty one; the error says which of those it was not
+static BOOL PhxDelete(const wchar_t* name, BOOL wantDirectory)
+{
+	char path[MAX_PATH];
+	ULONG64 size;
+	BOOL directory;
+	int length = PhxPathToAlloy(name, path, sizeof(path));
+	DWORD error = ERROR_SUCCESS;
+	if (length <= 0 || !PhxStat(path, length, &size, &directory))
+		error = ERROR_FILE_NOT_FOUND;
+	else if (directory != wantDirectory)
+		error = wantDirectory ? ERROR_DIRECTORY : ERROR_ACCESS_DENIED;
+	else if (directory && PhxFirstEntry(path, length) > 0)
+		error = ERROR_DIR_NOT_EMPTY;
+	else if (!PhxSharingAllows(name, 4, 7))
+		error = ERROR_SHARING_VIOLATION;
+	else if (PhxSyscall2(PhxSysDeleteFile, path, length) != 0)
+		error = ERROR_ACCESS_DENIED;
+	if (error != ERROR_SUCCESS)
+		SetLastError(error);
+	return error == ERROR_SUCCESS;
+}
+
+PHXAPI BOOL DeleteFileW(const wchar_t* name)
+{
+	return PhxDelete(name, FALSE);
 }
 
 PHXAPI BOOL DeleteFileA(const char* name)
@@ -260,7 +318,7 @@ PHXAPI BOOL DeleteFileA(const char* name)
 
 PHXAPI BOOL RemoveDirectoryW(const wchar_t* name)
 {
-	return DeleteFileW(name);
+	return PhxDelete(name, TRUE);
 }
 
 PHXAPI BOOL CreateDirectoryW(const wchar_t* name, PVOID security)
@@ -300,6 +358,11 @@ PHXAPI BOOL MoveFileExW(const wchar_t* from, const wchar_t* to, DWORD flags)
 	if (fromLength <= 0 || toLength <= 0)
 	{
 		SetLastError(ERROR_PATH_NOT_FOUND);
+		return FALSE;
+	}
+	if (!PhxSharingAllows(from, 4, 7))
+	{
+		SetLastError(ERROR_SHARING_VIOLATION);
 		return FALSE;
 	}
 	if ((flags & 1) != 0)

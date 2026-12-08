@@ -1,0 +1,20 @@
+handles: created 0, wrote 10, at 6 read 4 [6789], size 10, type 1
+information: 1 directory 0 size 10 links 1 | 1 10 directory 0 pending 0 | 1 directory 0 | 1 \\?\ files_tmp\data.bin
+sharing: a second open of a file held alone 32, deleting it 32, two readers are one file 1 on one volume 1, a writer among them 32
+directory: opened 1, without the flag 0 error 5, 1 directory 1, 1 directory 1, files_tmp
+copy: 0, again 80, over it 0, missing 2
+move: 0, onto a file 183, replacing it 0, missing 2
+find: 1 files 0 directories 10 bytes, ended 18, no match 1 error 2
+delete: a directory as a file 5, a file as a directory 267, a directory with a file in it 145, a missing file 2
+marked 1 and gone 1, delete on close there 1 then gone 1, the empty directory 0
+2: 44 [The system cannot find the file specified.] ends the line
+5: 19 [Access is denied.] ends the line
+32: 81 [The process cannot access the file because it is being used by another process.] ends the line
+145: 29 [The directory is not empty.] ends the line
+183: 53 [Cannot create a file when that file already exists.] ends the line
+inserts: 29 [one then two, 00ff and 100%] ends the line 1
+no such message 0 error 317, too small 0 error 122
+runtime: starts on a drive 1, mkdir 0 again -1 errno 17, stat 0 mode 100666 size 12 links 1, directory 0 mode 40777, missing -1 errno 2
+fstat 0 mode 100666 size 12, access 0 -1 errno 2, rmdir with a file in it -1 errno 41, remove 0, rmdir 0, chdir 0 to files_tmp and back 0
+cleaned up: 0 0
+exit 0
