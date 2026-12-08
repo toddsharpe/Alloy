@@ -319,13 +319,13 @@ static LONG64 PhxReadAt(LONG64 file, ULONG64 offset, BYTE* buffer, SIZE_T count)
 	return (LONG64)total;
 }
 
-// Base relocations: only DIR64 and padding appear in x64 images
+// Base relocations: only DIR64 and padding appear in x64 images. An image with none that was let move has nothing that needs them, as a library of resources alone has not
 static BOOL PhxRelocate(BYTE* base, SIZE_T size, ULONGLONG preferred)
 {
 	const PhxDataDirectory* directory = PhxImageDirectory(base, PhxDirectoryRelocation);
 	LONG64 delta = (LONG64)((ULONGLONG)base - preferred);
 	if (delta == 0 || directory == NULL)
-		return delta == 0;
+		return TRUE;
 	const BYTE* block = base + directory->VirtualAddress;
 	const BYTE* end = block + directory->Size;
 	while (block + 8 <= end)
@@ -535,7 +535,7 @@ static PhxModule* PhxMapImage(const wchar_t* path, BOOL resolve)
 	}
 	SIZE_T size = headers->SizeOfImage;
 	ULONGLONG preferred = headers->ImageBase;
-	BOOL relocatable = (headers->Characteristics & PhxFileRelocsStripped) == 0 && headers->NumberOfRvaAndSizes > PhxDirectoryRelocation && headers->Directories[PhxDirectoryRelocation].Size != 0;
+	BOOL relocatable = (headers->Characteristics & PhxFileRelocsStripped) == 0;
 	DWORD headerSize = headers->SizeOfHeaders;
 	free(start);
 
@@ -833,6 +833,8 @@ HMODULE LoadLibraryExW(const wchar_t* name, HANDLE file, DWORD flags)
 		SetLastError(ERROR_INVALID_PARAMETER);
 		return NULL;
 	}
+	if ((flags & 0x62) != 0)
+		return PhxLoadDataFile(name, flags);
 	wchar_t directory[MAX_PATH];
 	PhxCurrentDirectory(directory, MAX_PATH);
 	PhxModule* module = PhxLoadModule(name, directory, FALSE);
@@ -841,8 +843,7 @@ HMODULE LoadLibraryExW(const wchar_t* name, HANDLE file, DWORD flags)
 		SetLastError(ERROR_MOD_NOT_FOUND);
 		return NULL;
 	}
-	if ((flags & 0x62) == 0)
-		PhxRunModuleEntries(DLL_PROCESS_ATTACH);
+	PhxRunModuleEntries(DLL_PROCESS_ATTACH);
 	return (HMODULE)module->Base;
 }
 
@@ -866,11 +867,10 @@ PHXAPI HMODULE LoadLibraryA(const char* name)
 	return LoadLibraryExA(name, NULL, 0);
 }
 
-// Nothing is ever unmapped: code that outlives its last FreeLibrary is a common bug, and the address space is not short
+// No module is ever unmapped: code that outlives its last FreeLibrary is a common bug, and the address space is not short. A file loaded for its data is let go, the low bits of its handle saying it is one
 BOOL FreeLibrary(HMODULE module)
 {
-	(void)module;
-	return TRUE;
+	return ((ULONG_PTR)module & 3) != 0 ? PhxFreeDataFile(module) : TRUE;
 }
 
 PHXAPI BOOL DisableThreadLibraryCalls(HMODULE module)
@@ -889,7 +889,7 @@ PVOID GetProcAddress(HMODULE handle, const char* name)
 	else if (module != NULL)
 		address = PhxFindExportIn(module, byOrdinal ? NULL : name, byOrdinal ? (DWORD)(ULONG_PTR)name : 0, 0);
 	if (address == NULL)
-		SetLastError(ERROR_PROC_NOT_FOUND);
+		SetLastError(module == NULL ? ERROR_MOD_NOT_FOUND : ERROR_PROC_NOT_FOUND);
 	return address;
 }
 

@@ -1,0 +1,3 @@
+ERROR: Invalid syntax. Value expected for '/t'.
+Type "TIMEOUT /?" for usage.
+exit 1

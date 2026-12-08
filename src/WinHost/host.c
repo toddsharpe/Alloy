@@ -492,6 +492,7 @@ int wmain(int argc, wchar_t** argv)
 	PhxInitializePipes();
 	PhxInitializeNative();
 	PhxInitializeMappings();
+	PhxInitializeResources();
 	PhxInitializePorts();
 	PhxInitializeSnapshots();
 	PhxInitializeModules();

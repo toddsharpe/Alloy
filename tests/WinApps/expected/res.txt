@@ -1,0 +1,26 @@
+find: id=4[ten] self=4[ten] hash=4[ten] name=14[notes by name] lower=14[notes by name] bytes=14[notes by name] mixed=7[twenty]
+missing: type=<1813> name=<1814> text=<1814> hash=<1814> module=<1812> load=0<87> size=0
+multi: 0000=8[english] 0409=8[english] 0407=8[deutsch] 0c07=<1815> 040c=<1815> 0007=<1815> 0009=<1815> 0400=8[english] 0800=8[english]
+ONLYDE: 0000=12[nur deutsch] 0409=<1815> 0407=12[nur deutsch] 040c=<1815> 0c0c=<1815>
+PLAIN: 0000=8[neutral] 0409=8[neutral] 0407=8[neutral] 040c=8[neutral] 0c0c=8[neutral]
+BOTH: 0000=7[neutre] 0409=7[neutre] 0407=7[neutre] 040c=9[francais] 0c0c=7[neutre]
+types: TEXTFILE 6 10 11 16 (1)
+data: BOTH MULTI ONLYDE PLAIN 10 (1), files: NOTES 20 (1), bytes: TEXTFILE/NOTES TEXTFILE/20 (1)
+strings: 1 2 19 26 (1), languages: 0407 0409 (1)
+stopped: BOTH MULTI (0 15106), none 0 1813, 0 1814
+strings: 1=5[first]<0> 2=37[The second string, with an insert: %s]<0> 17=16[in another block]<0> 300=13[three hundred]<0> 301=0[]<0> 400=11[nur deutsch]<0> 999=0[]<1814> 65537=5[first]<0>
+cut: 10[The second], in place 16[in another block], bytes 37[The second string, with an insert: %s] 4[The ] 0[]<1814>
+messages: hello=38[Hello, Ada. You have 3 new messages.^$] plain=15[A plain line.^$] far=20[Far away: x and 7.^$] raw=41[Hello, %1. You have %2!u! new messages.^$]
+languages: german=22[Eine einfache Zeile.^$] english=15[A plain line.^$] french=<1815> missing=<317> between=<317> both=15[A plain line.^$] system=19[Access is denied.^$] bytes=15[A plain line.^$]
+version: 1 1 0 1 52 feef04bd file 1.2.3.4 product 5.6.7.8 type 1, translation 1 4 0409 1200
+values: 12[Alloy Tests] 8[1.2.3.4] 4[res] 0/0<1813> 0/0<1813> 1/0<0> 4[res], bytes 1 14[Resource test]
+without: 0<1813> 0<1812> 0<2>
+data file: bits 1, five=5[five] string 23[seven, from the library] message=19[From the library.^$] entry 0<126> freed 1
+image: bits 2, five=5[five] string 23[seven, from the library] message=19[From the library.^$] entry 0<126> freed 1
+both: bits 2, five=5[five] string 23[seven, from the library] message=19[From the library.^$] entry 0<126> freed 1
+exclusive: bits 1, five=5[five] string 23[seven, from the library] message=19[From the library.^$] entry 0<126> freed 1
+loaded: bits 0, five=5[five] string 23[seven, from the library] message=19[From the library.^$] entry 0<127> freed 1
+absent: <2>
+absent image: <2>
+not an image: <193>
+exit 0
