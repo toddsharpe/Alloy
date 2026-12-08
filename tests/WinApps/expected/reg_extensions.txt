@@ -1,0 +1,5 @@
+
+HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Command Processor
+    EnableExtensions    REG_DWORD    0x1
+
+exit 0

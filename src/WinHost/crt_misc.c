@@ -490,6 +490,12 @@ PHXAPI PVOID _set_new_handler(int (*handler)(size_t size))
 	return _InterlockedExchangePointer((void* volatile*)&s_newHandler, (void*)handler);
 }
 
+// After a stack overflow a program asks for the guard page back, which here it cannot have
+PHXAPI int _resetstkoflw(void)
+{
+	return 0;
+}
+
 int _callnewh(size_t size)
 {
 	int (*handler)(size_t size) = s_newHandler;

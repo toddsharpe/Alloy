@@ -574,7 +574,11 @@ PHXAPI BOOL SetCurrentDirectoryW(const wchar_t* name)
 PHXAPI DWORD GetTempPathW(DWORD size, wchar_t* buffer)
 {
 	static const wchar_t path[] = L"C:\\tmp\\";
+	static volatile LONG s_made;
 	DWORD length = sizeof(path) / sizeof(wchar_t) - 1;
+	// On Windows the directory is always there, so it is made the first time a program asks where it is
+	if (_InterlockedExchange(&s_made, 1) == 0)
+		PhxSyscall2(PhxSysCreateDirectory, "/tmp", 4);
 	if (length >= size)
 		return length + 1;
 	memcpy(buffer, path, sizeof(path));

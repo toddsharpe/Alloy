@@ -13,6 +13,10 @@
 #define ERROR_PRIVILEGE_NOT_HELD 1314
 #define ERROR_DATATYPE_MISMATCH 1629
 #define ERROR_UNSUPPORTED_TYPE 1630
+#define PhxStatusBufferOverflow ((NTSTATUS)0x80000005)
+#define PhxStatusBufferTooSmall ((NTSTATUS)0xC0000023)
+#define PhxStatusInvalidParameter ((NTSTATUS)0xC000000D)
+#define PhxStatusNotSupported ((NTSTATUS)0xC00000BB)
 
 #define REG_NONE 0
 #define REG_SZ 1
@@ -1527,6 +1531,94 @@ static LONG PhxGetAt(HKEY handle, const wchar_t* subKey, const wchar_t* name, DW
 	return error;
 }
 
+// A key as the native call tells of it: its name, which with the whole path is spelled the way the kernel of Windows spells it, its time and its counts, sizes in bytes; the flags are ones nothing here sets
+static NTSTATUS PhxDescribeKey(HKEY handle, int information, BYTE* buffer, ULONG length, ULONG* needed)
+{
+	PhxKey* key;
+	DWORD access;
+	DWORD counts[5] = { 0, 0, 0, 0, 0 };
+	DWORD fixed[12];
+	FILETIME written;
+	ULONG fixedSize = 0;
+	LONG error = PhxResolve(handle, &key, &access);
+	if (error != ERROR_SUCCESS)
+		return PhxStatusFromError((DWORD)error);
+	PhxQueryInfoAt(handle, &counts[0], &counts[1], &counts[2], &counts[3], &counts[4], &written);
+	wchar_t* path = PhxKeyPath(key);
+	if (path == NULL)
+		return PhxStatusFromError(ERROR_NOT_ENOUGH_MEMORY);
+	BOOL machine = _wcsnicmp(path, L"HKEY_LOCAL_MACHINE", 18) == 0;
+	const wchar_t* below = path + (machine ? 18 : 10);
+	wchar_t* whole = malloc((wcslen(below) + 20) * sizeof(wchar_t));
+	if (whole == NULL)
+	{
+		free(path);
+		return PhxStatusFromError(ERROR_NOT_ENOUGH_MEMORY);
+	}
+	PhxWideCopy(whole, machine ? L"\\REGISTRY\\MACHINE" : L"\\REGISTRY\\USER", 20);
+	memcpy(whole + wcslen(whole), below, (wcslen(below) + 1) * sizeof(wchar_t));
+	const wchar_t* name = information == 3 ? whole : key->Name;
+	ULONG nameBytes = (ULONG)(wcslen(name) * sizeof(wchar_t));
+	memset(fixed, 0, sizeof(fixed));
+	memcpy(fixed, &written, sizeof(written));
+	if (information == 0)
+	{
+		fixed[3] = nameBytes;
+		fixedSize = 16;
+	}
+	else if (information == 1)
+	{
+		fixed[3] = 0xFFFFFFFF;
+		fixed[5] = nameBytes;
+		fixedSize = 24;
+	}
+	else if (information == 2)
+	{
+		fixed[3] = 0xFFFFFFFF;
+		fixed[5] = counts[0];
+		fixed[6] = counts[1] * 2;
+		fixed[8] = counts[2];
+		fixed[9] = counts[3] * 2;
+		fixed[10] = counts[4];
+		fixedSize = 44;
+		nameBytes = 0;
+	}
+	else if (information == 3)
+	{
+		fixed[0] = nameBytes;
+		fixed[1] = 0;
+		fixedSize = 4;
+	}
+	else if (information == 4)
+	{
+		fixed[3] = counts[0];
+		fixed[4] = counts[1] * 2;
+		fixed[5] = counts[2];
+		fixed[6] = counts[3] * 2;
+		fixed[7] = counts[4];
+		fixed[8] = nameBytes;
+		fixedSize = 36;
+		nameBytes = 0;
+	}
+	else if (information == 5 || information == 7)
+	{
+		memset(fixed, 0, sizeof(fixed));
+		fixedSize = information == 5 ? 12 : 4;
+		nameBytes = 0;
+	}
+	NTSTATUS status = fixedSize == 0 ? PhxStatusInvalidParameter : length < fixedSize ? PhxStatusBufferTooSmall : length - fixedSize < nameBytes ? PhxStatusBufferOverflow : 0;
+	if (needed != NULL && fixedSize != 0)
+		*needed = fixedSize + nameBytes;
+	if (fixedSize != 0 && length >= fixedSize)
+	{
+		memcpy(buffer, fixed, fixedSize);
+		memcpy(buffer + fixedSize, name, length - fixedSize < nameBytes ? length - fixedSize : nameBytes);
+	}
+	free(whole);
+	free(path);
+	return status;
+}
+
 // Copies a key's values and the keys below it into another
 static LONG PhxCopyKeys(const PhxKey* from, PhxKey* to)
 {
@@ -2026,6 +2118,22 @@ PHXAPI LONG RegConnectRegistryA(const char* machine, HKEY key, HKEY* result)
 	LONG error = RegConnectRegistryW(wide, key, result);
 	free(wide);
 	return error;
+}
+
+PHXAPI NTSTATUS NtQueryKey(HANDLE key, int information, PVOID buffer, ULONG length, ULONG* needed)
+{
+	PhxBegin(FALSE);
+	return (NTSTATUS)PhxEnd((LONG)PhxDescribeKey((HKEY)key, information, buffer, length, needed));
+}
+
+// What can be set on a key by the native call is its flags for the virtual registry of old programs, of which there is none
+PHXAPI NTSTATUS NtSetInformationKey(HANDLE key, int information, PVOID buffer, ULONG length)
+{
+	(void)information;
+	(void)buffer;
+	(void)length;
+	LONG error = RegFlushKey((HKEY)key);
+	return error != ERROR_SUCCESS ? PhxStatusFromError((DWORD)error) : PhxStatusNotSupported;
 }
 
 // Keys go to files and come from them by a privilege nobody here holds

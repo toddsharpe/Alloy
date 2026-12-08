@@ -454,6 +454,42 @@ PHXAPI SIZE_T GlobalSize(HANDLE memory)
 	return memory != NULL ? _msize(memory) : 0;
 }
 
+PHXAPI HANDLE GlobalReAlloc(HANDLE memory, SIZE_T size, UINT flags);
+
+// The Local heap calls are the Global ones under their other name: a handle is the block
+PHXAPI HANDLE LocalReAlloc(HANDLE memory, SIZE_T size, UINT flags)
+{
+	return GlobalReAlloc(memory, size, flags);
+}
+
+PHXAPI SIZE_T LocalSize(HANDLE memory)
+{
+	return memory != NULL ? _msize(memory) : 0;
+}
+
+PHXAPI PVOID LocalLock(HANDLE memory)
+{
+	return memory;
+}
+
+PHXAPI BOOL LocalUnlock(HANDLE memory)
+{
+	(void)memory;
+	SetLastError(ERROR_SUCCESS);
+	return FALSE;
+}
+
+PHXAPI HANDLE LocalHandle(const void* memory)
+{
+	return (HANDLE)memory;
+}
+
+PHXAPI UINT LocalFlags(HANDLE memory)
+{
+	(void)memory;
+	return 0;
+}
+
 PHXAPI HANDLE GlobalReAlloc(HANDLE memory, SIZE_T size, UINT flags)
 {
 	SIZE_T old = memory != NULL ? _msize(memory) : 0;
