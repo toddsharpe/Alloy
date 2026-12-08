@@ -28,7 +28,9 @@ namespace Alloy.Kernel.Ps
 			if (root == 0)
 				return null;
 			((ulong*)BootInfo.ToVirtual(root))[256] = ((ulong*)BootInfo.ToVirtual(KernelSpace.Root))[256];
-			return new KDomain(new AddressSpace(root));
+			AddressSpace space = new AddressSpace(root);
+			SharedUserData.Map(space);
+			return new KDomain(space);
 		}
 
 		// The last reference goes with the last process or handle; no thread runs on these tables any more

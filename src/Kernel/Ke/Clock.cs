@@ -12,7 +12,24 @@ namespace Alloy.Kernel.Ke
 		private static ulong s_reference;
 		private static long s_zoneOffsetSeconds;
 
+		private static ulong s_bootTime;
+
 		public static bool Synced => s_synced;
+
+		// The RTC's reading at boot less the reference counter's, so the counter alone carries the clock until the host's first sync
+		public static void Initialize()
+		{
+			SystemTime now = Rtc.Read();
+			s_bootTime = Calendar.ToFileTime(in now) - HyperV.ReferenceTime();
+		}
+
+		// The clock Now shows, as a file time, for a caller that holds the scheduler lock and has the reference counter's value (the tick)
+		public static ulong FileTime(ulong reference)
+		{
+			if (!s_synced)
+				return s_bootTime + reference;
+			return (ulong)((long)(s_hostTime + (reference - s_reference)) + s_zoneOffsetSeconds * (long)Calendar.TicksPerSecond);
+		}
 
 		public static SystemTime Now()
 		{

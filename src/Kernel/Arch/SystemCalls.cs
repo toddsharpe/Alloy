@@ -614,13 +614,15 @@ namespace Alloy.Kernel.Arch
 					return Error(SyscallError.InvalidPointer);
 				}
 			}
-			KProcess child = KProcess.Create(commandLine.Slice(0, count), argument, process.CurrentDirectory, input, output, error, domain, required, data);
+			KProcess child = KProcess.Create(commandLine.Slice(0, count), argument, process.CurrentDirectory, input, output, error, domain, required, data, process.Id);
 			if (data != null)
 				Mm.Heap.Free(data);
 			return child == null ? Error(required ? SyscallError.AccessDenied : SyscallError.NotFound) : process.Handles.Add(child);
 		}
 
 		// Every thread of the process as the kernel sees it, to the log, for a program that is about to fail fast
+		private const int CallerWords = 96;
+
 		private static unsafe void DebugDump(KProcess process, KUserThread caller)
 		{
 			Span<char> buffer = stackalloc char[200];
@@ -661,6 +663,21 @@ namespace Alloy.Kernel.Arch
 				line.Append(", ticks ");
 				line.Append((int)user.Thread.RunTicks);
 				Log.WriteLine(ref line);
+				// The words of its stack that point at an image's code are its callers, near enough: what tells one thread stuck in a wait from another
+				ulong* words = stackalloc ulong[CallerWords];
+				if (!UserMemory.CopyFrom(words, user.Frame->Rsp, CallerWords * sizeof(ulong)))
+					continue;
+				SpanWriter callers = new SpanWriter(buffer);
+				callers.Append("    callers");
+				for (int i = 0, found = 0; i < CallerWords && found < 12; i++)
+				{
+					if (words[i] < AddressSpace.UserStart || !process.Space.Query(words[i], out MemoryBasicInformation info) || info.Type != Memory.Image || info.Protect != Memory.ExecuteRead)
+						continue;
+					callers.Append(" 0x");
+					callers.AppendHex(words[i], 12);
+					found++;
+				}
+				Log.WriteLine(ref callers);
 			}
 		}
 
@@ -887,7 +904,7 @@ namespace Alloy.Kernel.Arch
 			line.Append(process.Name);
 			line.Append("] ");
 			for (int i = 0; i < count; i++)
-				line.Append(bytes[i] >= 0x20 && bytes[i] < 0x7F ? (char)bytes[i] : '?');
+				line.Append((bytes[i] >= 0x20 && bytes[i] < 0x7F) || bytes[i] == 9 ? (char)bytes[i] : '?');
 			Log.WriteLine(ref line);
 			return count;
 		}

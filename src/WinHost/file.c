@@ -17,6 +17,7 @@
 #define OPEN_ALWAYS 4
 #define TRUNCATE_EXISTING 5
 #define FILE_FLAG_BACKUP_SEMANTICS 0x02000000
+#define FILE_FLAG_OVERLAPPED 0x40000000
 #define FILE_FLAG_DELETE_ON_CLOSE 0x04000000
 #define FILE_ATTRIBUTE_DIRECTORY 0x10
 #define FILE_ATTRIBUTE_ARCHIVE 0x20
@@ -136,6 +137,8 @@ PHXAPI HANDLE CreateFileW(const wchar_t* name, DWORD access, DWORD share, PVOID 
 		return INVALID_HANDLE_VALUE;
 	}
 	PhxRememberFile((HANDLE)file, name, uses, share, FALSE, (flags & FILE_FLAG_DELETE_ON_CLOSE) != 0);
+	if ((flags & FILE_FLAG_OVERLAPPED) != 0)
+		PhxMarkAsync((HANDLE)file);
 	SetLastError(exists && (disposition == CREATE_ALWAYS || disposition == OPEN_ALWAYS) ? ERROR_ALREADY_EXISTS : ERROR_SUCCESS);
 	return (HANDLE)file;
 }

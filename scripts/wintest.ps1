@@ -87,7 +87,7 @@ for ($t = 0; $t -lt $commands.Count; $t++)
 	$name = $commands[$t].Name
 	$file = Join-Path $expected "$name.txt"
 	$want = if (Test-Path $file) { @(Get-Content $file) } else { @('(no expected output recorded)') }
-	$got = @($actual[$t])
+	$got = if ($actual[$t]) { @($actual[$t]) } else { @('(did not run)') }
 	$difference = Compare-Object $want $got -SyncWindow 0
 	if ($null -eq $difference -and $want.Count -eq $got.Count) { "wintest: pass  $name"; continue }
 	$failures++

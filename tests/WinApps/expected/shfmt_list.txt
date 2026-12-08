@@ -1,0 +1,4 @@
+data\broken.sh:2:6: reached EOF without closing quote `"`
+data\case.sh
+data\messy.sh
+exit 1

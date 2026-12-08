@@ -11,7 +11,7 @@
 #define ERROR_NOACCESS 998
 #define ERROR_NOT_FOUND 1168
 #define WAIT_IO_COMPLETION 0xC0
-#define PhxMaxAsync 64
+#define PhxMaxAsync 256
 #define PhxWriteAtEnd (~0ULL)
 
 typedef void (*PhxCompletionRoutine)(DWORD error, DWORD bytes, OVERLAPPED* overlapped);
@@ -294,8 +294,8 @@ static DWORD PhxTransferAt(HANDLE file, BOOL write, void* buffer, DWORD count, c
 	return error;
 }
 
-// The end of a read or write that was given an OVERLAPPED: its status and count go where GetOverlappedResult reads them, then its routine is queued to the thread that asked, or its event is set. The event is read first because the program may free the structure as soon as the status is there
-static void PhxCompleteIo(OVERLAPPED* overlapped, DWORD error, DWORD bytes, DWORD threadId, PhxCompletionRoutine routine)
+// The end of a read or write that was given an OVERLAPPED: its status and count go where GetOverlappedResult reads them, then its routine is queued to the thread that asked, or its event is set and the port its file joined is told. The event is read first because the program may free the structure as soon as the status is there; one that failed at once is told to nobody but its caller
+static void PhxCompleteIo(HANDLE file, OVERLAPPED* overlapped, DWORD error, DWORD bytes, DWORD threadId, PhxCompletionRoutine routine, BOOL atOnce)
 {
 	HANDLE event = overlapped->hEvent;
 	overlapped->InternalHigh = bytes;
@@ -309,11 +309,12 @@ static void PhxCompleteIo(OVERLAPPED* overlapped, DWORD error, DWORD bytes, DWOR
 		apc->Bytes = bytes;
 		apc->Overlapped = overlapped;
 		PhxQueueApc(threadId, apc);
+		return;
 	}
-	else if (event != NULL)
-	{
+	if (event != NULL)
 		SetEvent(event);
-	}
+	if (!atOnce || error == ERROR_SUCCESS)
+		PhxPostCompletion(file, overlapped, bytes, atOnce);
 }
 
 // The start of one: pending until it ends, and its event (which a routine's caller may use for anything) not yet set
@@ -343,7 +344,7 @@ static DWORD PhxPendingRead(PVOID parameter)
 		}
 	}
 	LeaveCriticalSection(&s_ioLock);
-	PhxCompleteIo(pending->Overlapped, error, moved, pending->ThreadId, pending->Routine);
+	PhxCompleteIo(pending->File, pending->Overlapped, error, moved, pending->ThreadId, pending->Routine, FALSE);
 	PhxBaseCloseHandle(pending->Cancel);
 	free(pending);
 	return 0;
@@ -383,7 +384,7 @@ static BOOL PhxStartRead(HANDLE file, void* buffer, DWORD count, DWORD* read, OV
 		SetLastError(error);
 		return FALSE;
 	}
-	PhxCompleteIo(overlapped, error, moved, GetCurrentThreadId(), routine);
+	PhxCompleteIo(file, overlapped, error, moved, GetCurrentThreadId(), routine, TRUE);
 	if (error != ERROR_SUCCESS)
 		SetLastError(error);
 	return error == ERROR_SUCCESS;
@@ -404,7 +405,7 @@ static BOOL PhxStartWrite(HANDLE file, const void* buffer, DWORD count, DWORD* w
 		SetLastError(error);
 		return FALSE;
 	}
-	PhxCompleteIo(overlapped, error, moved, GetCurrentThreadId(), routine);
+	PhxCompleteIo(file, overlapped, error, moved, GetCurrentThreadId(), routine, TRUE);
 	if (error != ERROR_SUCCESS)
 		SetLastError(error);
 	return error == ERROR_SUCCESS;

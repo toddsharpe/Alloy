@@ -95,6 +95,11 @@ namespace Alloy.Kernel.Ke
 		{
 			ulong flags = Lock();
 			KThread current = Current;
+			if (Ending(current))
+			{
+				Unlock(flags);
+				return;
+			}
 			current.WakeTime = UptimeMs + milliseconds;
 			current.State = ThreadState.Waiting;
 			AddTimer(current);
@@ -118,6 +123,14 @@ namespace Alloy.Kernel.Ke
 		internal static void Block(ulong timeoutMs)
 		{
 			KThread current = Current;
+			// A thread of an ending process gives way once in place of waiting, and its wait reports a timeout: what it waits for may be another thread's to give
+			if (Ending(current))
+			{
+				current.InWait = false;
+				MakeReady(current, false);
+				Switch();
+				return;
+			}
 			current.State = ThreadState.Waiting;
 			if (timeoutMs != ulong.MaxValue)
 			{
@@ -126,6 +139,9 @@ namespace Alloy.Kernel.Ke
 			}
 			Switch();
 		}
+
+		// Terminate wakes the threads already in a wait, under the kernel lock; one that reaches its wait after that must not start it, or nothing would ever wake it and the process would never finish ending
+		private static bool Ending(KThread thread) => thread.Owner is KUserThread user && user.Process.Exiting;
 
 		// Wakes a waiting or sleeping thread so it notices its process is ending; its wait reports a timeout; one running elsewhere is made to enter the kernel
 		public static void Interrupt(KThread thread)
@@ -365,6 +381,7 @@ namespace Alloy.Kernel.Ke
 			if (KProcessor.Current.Index == 0)
 				Ticks++;
 
+			SharedUserData.Update();
 			ulong now = UptimeMs;
 			while (s_sleeping != null && s_sleeping.WakeTime <= now)
 			{

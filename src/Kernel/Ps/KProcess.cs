@@ -27,6 +27,8 @@ namespace Alloy.Kernel.Ps
 		public readonly KDomain Domain;
 		public int ExitCode;
 		public bool Exiting;
+		// The id of the process that started this one, 0 for those the kernel starts
+		public int Parent;
 		public ulong ExceptionDispatcher;
 		public ulong Peb;
 
@@ -99,7 +101,7 @@ namespace Alloy.Kernel.Ps
 
 		// Loads a PE from the root file system and starts its first thread; null if the image is unusable
 		// It runs in domain when one is given and the image is domain-safe; an unsafe image gets its own address space, or null if the domain was required
-		public static KProcess Create(ReadOnlySpan<char> commandLine, ulong argument, ReadOnlySpan<char> currentDirectory, KObject stdInput = null, KObject stdOutput = null, KObject stdError = null, KDomain domain = null, bool required = false, byte[] startData = null)
+		public static KProcess Create(ReadOnlySpan<char> commandLine, ulong argument, ReadOnlySpan<char> currentDirectory, KObject stdInput = null, KObject stdOutput = null, KObject stdError = null, KDomain domain = null, bool required = false, byte[] startData = null, int parent = 0)
 		{
 			int space = commandLine.IndexOf(' ');
 			Span<char> resolved = stackalloc char[300];
@@ -109,12 +111,12 @@ namespace Alloy.Kernel.Ps
 			Span<char> hostLine = stackalloc char[pathLength + arguments.Length];
 			resolved.Slice(0, pathLength).CopyTo(hostLine);
 			arguments.CopyTo(hostLine.Slice(pathLength));
-			KProcess process = CreateFrom(resolved.Slice(0, pathLength), data, windows ? hostLine : commandLine, argument, currentDirectory, stdInput, stdOutput, stdError, windows ? null : domain, required && !windows, startData);
+			KProcess process = CreateFrom(resolved.Slice(0, pathLength), data, windows ? hostLine : commandLine, argument, currentDirectory, stdInput, stdOutput, stdError, windows ? null : domain, required && !windows, startData, parent);
 			Heap.Free(data);
 			return process;
 		}
 
-		private static unsafe KProcess CreateFrom(ReadOnlySpan<char> path, ReadOnlySpan<byte> file, ReadOnlySpan<char> commandLine, ulong argument, ReadOnlySpan<char> currentDirectory, KObject stdInput, KObject stdOutput, KObject stdError, KDomain domain, bool required, byte[] startData)
+		private static unsafe KProcess CreateFrom(ReadOnlySpan<char> path, ReadOnlySpan<byte> file, ReadOnlySpan<char> commandLine, ulong argument, ReadOnlySpan<char> currentDirectory, KObject stdInput, KObject stdOutput, KObject stdError, KDomain domain, bool required, byte[] startData, int parent)
 		{
 			if (!PeImage.TryParse(file, out PeImage pe) || pe.Machine != PeImage.MachineAmd64 || pe.ImageBase < AddressSpace.UserStart || pe.ImageBase + pe.SizeOfImage > AddressSpace.UserEnd)
 				return null;
@@ -143,6 +145,7 @@ namespace Alloy.Kernel.Ps
 			}
 			int slash = path.LastIndexOf('/');
 			KProcess process = new KProcess(new string(path.Slice(slash + 1)), domain);
+			process.Parent = parent;
 			process.CurrentDirectory = new string(currentDirectory);
 			process.DomainSafe = pe.IsDomainSafe;
 			process._stackSize = Math.Max(AlignUp(pe.SizeOfStackReserve, Memory.AllocationGranularity), MinimumStack);
@@ -185,6 +188,7 @@ namespace Alloy.Kernel.Ps
 				entry.Threads = (uint)process._threadCount;
 				entry.VirtualSize = process.Space.CommittedBytes(process);
 				entry.Domain = (uint)process.Space.Id;
+				entry.Parent = (uint)process.Parent;
 				ulong ticks = process._exitedTicks;
 				for (KUserThread thread = process._threads; thread != null; thread = thread.NextInProcess)
 					ticks += thread.Thread.RunTicks;

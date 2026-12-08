@@ -72,6 +72,8 @@ namespace Alloy.Kernel
 			Log.WriteLine(ref line);
 
 			HyperV.Initialize();
+			Clock.Initialize();
+			SharedUserData.Initialize();
 			Acpi.Initialize(info);
 			Interrupts.Register(0xFF, &SpuriousInterrupt);
 			SystemCalls.Initialize();

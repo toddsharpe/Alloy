@@ -473,6 +473,12 @@ static BOOL PhxIsPseudoHandle(HANDLE handle)
 
 DWORD WaitForSingleObject(HANDLE handle, DWORD milliseconds)
 {
+	// The caller's own process and thread do not end while it waits on them, so the wait is a sleep that times out (Go's runtime sleeps this way)
+	if (handle == PhxCurrentProcessHandle || handle == PhxCurrentThreadHandle)
+	{
+		Sleep(milliseconds);
+		return WAIT_TIMEOUT;
+	}
 	if (PhxIsPseudoHandle(handle))
 	{
 		SetLastError(ERROR_INVALID_HANDLE);

@@ -7,6 +7,8 @@
 #define FILE_ATTRIBUTE_ARCHIVE 0x20
 #define INVALID_FILE_ATTRIBUTES 0xFFFFFFFF
 #define ERROR_FILE_NOT_FOUND 2
+#define ERROR_NO_MORE_FILES 18
+#define ERROR_BAD_LENGTH 24
 #define ERROR_DIR_NOT_EMPTY 145
 #define ERROR_MORE_DATA 234
 #define GENERIC_READ 0x80000000
@@ -17,7 +19,8 @@
 #define PhxVolumeSerial 0xA110F00D
 #define PhxCopyBuffer 0x10000
 
-enum { PhxFileBasicInfo = 0, PhxFileStandardInfo = 1, PhxFileNameInfo = 2, PhxFileRenameInfo = 3, PhxFileDispositionInfo = 4, PhxFileAttributeTagInfo = 9, PhxFileIdInfo = 18, PhxFileDispositionInfoEx = 21 };
+enum { PhxFileBasicInfo = 0, PhxFileStandardInfo = 1, PhxFileNameInfo = 2, PhxFileRenameInfo = 3, PhxFileDispositionInfo = 4, PhxFileAttributeTagInfo = 9, PhxFileIdBothDirectoryInfo = 10, PhxFileIdBothDirectoryRestartInfo = 11, PhxFileFullDirectoryInfo = 14, PhxFileFullDirectoryRestartInfo = 15, PhxFileIdInfo = 18, PhxFileDispositionInfoEx = 21 };
+enum { PhxListDot, PhxListDotDot, PhxListEntry, PhxListEnd };
 
 HANDLE CreateFileW(const wchar_t* name, DWORD access, DWORD share, PVOID security, DWORD disposition, DWORD flags, HANDLE template);
 BOOL DeleteFileW(const wchar_t* name);
@@ -25,6 +28,18 @@ BOOL RemoveDirectoryW(const wchar_t* name);
 BOOL MoveFileExW(const wchar_t* from, const wchar_t* to, DWORD flags);
 DWORD GetFileAttributesW(const wchar_t* name);
 DWORD GetTempPathW(DWORD size, wchar_t* buffer);
+HANDLE FindFirstFileW(const wchar_t* name, WIN32_FIND_DATAW* data);
+BOOL FindNextFileW(HANDLE handle, WIN32_FIND_DATAW* data);
+BOOL FindClose(HANDLE handle);
+BOOL GetVolumeInformationW(const wchar_t* root, wchar_t* name, DWORD nameSize, DWORD* serial, DWORD* maximumComponent, DWORD* flags, wchar_t* fileSystem, DWORD fileSystemSize);
+
+// Where a directory's handle is in being read through it: the entry to give next, and the search the entries come from
+typedef struct
+{
+	HANDLE Find;
+	int Stage;
+	WIN32_FIND_DATAW Entry;
+} PhxListing;
 
 typedef struct PhxOpenFile
 {
@@ -34,6 +49,7 @@ typedef struct PhxOpenFile
 	BOOL DeleteOnClose;
 	DWORD Access;
 	DWORD Share;
+	PhxListing* Listing;
 	wchar_t Path[MAX_PATH];
 } PhxOpenFile;
 
@@ -164,6 +180,9 @@ BOOL PhxCloseOpenFile(HANDLE handle, BOOL* result)
 	if (file == NULL)
 		return FALSE;
 	*result = PhxBaseCloseHandle(handle);
+	if (file->Listing != NULL && file->Listing->Find != INVALID_HANDLE_VALUE)
+		FindClose(file->Listing->Find);
+	free(file->Listing);
 	if (file->DeleteOnClose && file->Directory)
 		RemoveDirectoryW(file->Path);
 	else if (file->DeleteOnClose)
@@ -256,8 +275,132 @@ PHXAPI BOOL GetFileInformationByHandle(HANDLE handle, BY_HANDLE_FILE_INFORMATION
 	return TRUE;
 }
 
+static void PhxSetDotEntry(WIN32_FIND_DATAW* entry, const wchar_t* name)
+{
+	memset(entry, 0, sizeof(WIN32_FIND_DATAW));
+	entry->dwFileAttributes = FILE_ATTRIBUTE_DIRECTORY;
+	PhxSetFileTimes(&entry->ftCreationTime, &entry->ftLastAccessTime, &entry->ftLastWriteTime);
+	PhxWideCopy(entry->cFileName, name, MAX_PATH);
+}
+
+static void PhxStartSearch(PhxListing* listing, const wchar_t* path)
+{
+	wchar_t pattern[MAX_PATH + 2];
+	PhxWideCopy(pattern, path, MAX_PATH);
+	size_t length = wcslen(pattern);
+	if (length != 0 && pattern[length - 1] != '\\')
+		pattern[length++] = '\\';
+	pattern[length] = '*';
+	pattern[length + 1] = 0;
+	listing->Find = FindFirstFileW(pattern, &listing->Entry);
+	listing->Stage = listing->Find != INVALID_HANDLE_VALUE ? PhxListEntry : PhxListEnd;
+}
+
+// Puts the entry after the current one in the listing: "." and ".." come first, as every directory but a root has them on Windows, then what a search of the directory finds
+static void PhxAdvanceListing(PhxListing* listing, const wchar_t* path)
+{
+	if (listing->Stage == PhxListDot)
+	{
+		PhxSetDotEntry(&listing->Entry, L"..");
+		listing->Stage = PhxListDotDot;
+	}
+	else if (listing->Stage == PhxListDotDot)
+	{
+		PhxStartSearch(listing, path);
+	}
+	else if (listing->Stage == PhxListEntry && !FindNextFileW(listing->Find, &listing->Entry))
+	{
+		listing->Stage = PhxListEnd;
+	}
+}
+
+// A directory read through its handle, which is how Go lists one: each call fills the buffer with as many entries as fit, chained by offsets, and the handle keeps its place until a restart class or its close. The two layouts share their first 68 bytes; the one with ids has a short name and the id before the name
+static BOOL PhxListDirectory(HANDLE handle, int kind, BYTE* buffer, DWORD size)
+{
+	BOOL withId = kind == PhxFileIdBothDirectoryInfo || kind == PhxFileIdBothDirectoryRestartInfo;
+	BOOL restart = kind == PhxFileIdBothDirectoryRestartInfo || kind == PhxFileFullDirectoryRestartInfo;
+	DWORD nameOffset = withId ? 104 : 68;
+	DWORD error = ERROR_SUCCESS;
+	DWORD used = 0;
+	BYTE* previous = NULL;
+	EnterCriticalSection(&s_fileLock);
+	PhxOpenFile* file = s_files;
+	while (file != NULL && file->Handle != handle)
+		file = file->Next;
+	if (file == NULL || !file->Directory)
+	{
+		LeaveCriticalSection(&s_fileLock);
+		SetLastError(file == NULL ? ERROR_INVALID_HANDLE : ERROR_INVALID_PARAMETER);
+		return FALSE;
+	}
+	PhxListing* listing = file->Listing;
+	if (listing != NULL && restart)
+	{
+		if (listing->Find != INVALID_HANDLE_VALUE)
+			FindClose(listing->Find);
+		free(listing);
+		listing = NULL;
+	}
+	if (listing == NULL)
+	{
+		listing = (PhxListing*)calloc(1, sizeof(PhxListing));
+		listing->Find = INVALID_HANDLE_VALUE;
+		file->Listing = listing;
+		if (wcslen(file->Path) > 3)
+			PhxSetDotEntry(&listing->Entry, L".");
+		else
+			PhxStartSearch(listing, file->Path);
+	}
+	while (listing->Stage != PhxListEnd)
+	{
+		const WIN32_FIND_DATAW* entry = &listing->Entry;
+		DWORD nameBytes = (DWORD)(wcslen(entry->cFileName) * sizeof(wchar_t));
+		DWORD length = (nameOffset + nameBytes + 7) & ~7u;
+		if (used + length > size)
+			break;
+		BYTE* at = buffer + used;
+		LONGLONG fileSize = (LONGLONG)(((ULONGLONG)entry->nFileSizeHigh << 32) | entry->nFileSizeLow);
+		LONGLONG allocated = (fileSize + 4095) & ~4095LL;
+		memset(at, 0, length);
+		memcpy(at + 8, &entry->ftCreationTime, 8);
+		memcpy(at + 16, &entry->ftLastAccessTime, 8);
+		memcpy(at + 24, &entry->ftLastWriteTime, 8);
+		memcpy(at + 32, &entry->ftLastWriteTime, 8);
+		memcpy(at + 40, &fileSize, 8);
+		memcpy(at + 48, &allocated, 8);
+		memcpy(at + 56, &entry->dwFileAttributes, 4);
+		memcpy(at + 60, &nameBytes, 4);
+		if (withId)
+		{
+			wchar_t full[MAX_PATH * 2 + 2];
+			PhxWideCopy(full, file->Path, MAX_PATH);
+			wcscat(full, L"\\");
+			wcscat(full, entry->cFileName);
+			ULONGLONG identity = PhxPathIdentity(full);
+			memcpy(at + 96, &identity, 8);
+		}
+		memcpy(at + nameOffset, entry->cFileName, nameBytes);
+		if (previous != NULL)
+		{
+			DWORD offset = (DWORD)(at - previous);
+			memcpy(previous, &offset, 4);
+		}
+		previous = at;
+		used += length;
+		PhxAdvanceListing(listing, file->Path);
+	}
+	if (used == 0)
+		error = listing->Stage == PhxListEnd ? ERROR_NO_MORE_FILES : ERROR_BAD_LENGTH;
+	LeaveCriticalSection(&s_fileLock);
+	if (error != ERROR_SUCCESS)
+		SetLastError(error);
+	return error == ERROR_SUCCESS;
+}
+
 PHXAPI BOOL GetFileInformationByHandleEx(HANDLE handle, int kind, PVOID buffer, DWORD size)
 {
+	if (kind == PhxFileIdBothDirectoryInfo || kind == PhxFileIdBothDirectoryRestartInfo || kind == PhxFileFullDirectoryInfo || kind == PhxFileFullDirectoryRestartInfo)
+		return PhxListDirectory(handle, kind, (BYTE*)buffer, size);
 	PhxFileFacts facts;
 	if (!PhxGetFileFacts(handle, &facts))
 		return FALSE;
@@ -468,6 +611,13 @@ PHXAPI BOOL GetDiskFreeSpaceExW(const wchar_t* directory, ULONGLONG* available, 
 	(void)unused;
 	SetLastError(ERROR_NOT_SUPPORTED);
 	return FALSE;
+}
+
+// There is one volume, so a handle's volume is it
+PHXAPI BOOL GetVolumeInformationByHandleW(HANDLE handle, wchar_t* name, DWORD nameSize, DWORD* serial, DWORD* maximumComponent, DWORD* flags, wchar_t* fileSystem, DWORD fileSystemSize)
+{
+	(void)handle;
+	return GetVolumeInformationW(NULL, name, nameSize, serial, maximumComponent, flags, fileSystem, fileSystemSize);
 }
 
 PHXAPI DWORD GetTempPath2W(DWORD size, wchar_t* buffer)
