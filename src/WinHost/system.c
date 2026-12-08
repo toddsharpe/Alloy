@@ -176,11 +176,18 @@ PHXAPI BOOL GetThreadGroupAffinity(HANDLE thread, GROUP_AFFINITY* affinity)
 	return TRUE;
 }
 
-// A program's own path; another process's is not known to this one
+// A program's own path, or that of a program it started; any other process's is not known to this one
 PHXAPI BOOL QueryFullProcessImageNameW(HANDLE process, DWORD flags, wchar_t* name, DWORD* size)
 {
 	(void)flags;
+	wchar_t program[MAX_PATH];
 	DWORD length = process == GetCurrentProcess() && size != NULL ? GetModuleFileNameW(NULL, name, *size) : 0;
+	if (process != GetCurrentProcess() && size != NULL && PhxChildProgram(process, program))
+	{
+		length = (DWORD)wcslen(program);
+		if (length < *size)
+			memcpy(name, program, ((size_t)length + 1) * sizeof(wchar_t));
+	}
 	if (length == 0 || length >= *size)
 	{
 		SetLastError(length == 0 ? ERROR_ACCESS_DENIED : ERROR_INSUFFICIENT_BUFFER);

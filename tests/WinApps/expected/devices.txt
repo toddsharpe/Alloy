@@ -1,0 +1,32 @@
+full path of con: 7 \\.\con, name (none)
+full path of CON: 7 \\.\CON, name (none)
+full path of Con:: 7 \\.\Con, name (none)
+full path of conin$: 10 \\.\conin$, name (none)
+full path of CONOUT$: 11 \\.\CONOUT$, name (none)
+full path of \\.\con: 7 \\.\con, name con
+full path of corpus\con: a file's
+full path of nowhere\con: a file's
+full path of con.txt: a file's
+full path of console: a file's
+full path of corpus\fox.txt: a file's
+attributes of con: 20
+  asked for with its size: none, 87
+attributes of CONIN$: 20
+  asked for with its size: none, 1
+attributes of conout$: 20
+  asked for with its size: none, 1
+attributes of console: none, 2
+  asked for with its size: none, 2
+search for con: con, attributes 20, size 0, another 0 18
+search for CON: CON, attributes 20, size 0, another 0 18
+search for conin$: conin$, attributes 20, size 0, another 0 18
+search for console: none, 2
+set: 1
+set again: 1
+taken away: 1
+and its second setting: 1
+one that is not set: 0 87
+one never set: 0 87
+Ctrl+C ignored: 1
+and heeded again: 1
+exit 0

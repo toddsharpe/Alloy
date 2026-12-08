@@ -7,7 +7,7 @@ using Alloy.Sdk.UI;
 
 namespace Alloy.Apps.Terminal
 {
-	// MetalOS's term.exe: a command shell in a window that runs programs with their output piped into its console
+	// MetalOS's term.exe: a command shell in a window that runs programs with their output piped into its console and what is typed piped to them a line at a time
 	internal static class Program
 	{
 		private const string PromptName = "alloy";
@@ -17,21 +17,58 @@ namespace Alloy.Apps.Terminal
 		private const int MaxCommandLength = 100;
 		private const int HistorySize = 16;
 
+		// A line typed to a running program may be longer than a command, though it too stays on one line of the screen
+		private const int MaxInputLength = 500;
+
 		// Bounds one tick's draining, so a child that never stops writing can't starve the UI
 		private const int MaxDrainPerTick = 4096;
 
 		private static ConsoleView s_console;
-		private static readonly char[] s_command = new char[MaxCommandLength + 8];
+		private static readonly char[] s_command = new char[MaxInputLength + 8];
 		private static int s_commandLength;
+
+		// How many of the typed characters are still the end of the line on screen: all of them, until a program writes in the middle of the typing
+		private static int s_shown;
 		private static readonly List<string> s_history = new List<string>();
 		private static int s_historyIndex;
 		private static bool s_ctrl;
+		private static bool s_shift;
 		private static string s_directory = "/";
 
 		// The running child: the read ends of its stdout and stderr pipes, and its process handle
 		private static long s_childOutput;
 		private static long s_childErrors;
 		private static long s_child;
+
+		// Its stdin pipe: the write end, until the input is ended, and the read end too, which says how full the pipe is so that a write never waits on a program that is not reading
+		private static long s_childInput;
+		private static long s_childInputRead;
+		private static readonly byte[] s_pending = new byte[Pipe.Capacity];
+		private static int s_pendingLength;
+		private static bool s_inputEnded;
+		private static ProgramText s_outputText;
+		private static ProgramText s_errorText;
+
+		// Where one of a program's streams is in the text it sends, which comes in pieces: part way through a character of UTF-8 or an escape sequence, and in which color
+		private sealed class ProgramText
+		{
+			public readonly ConsoleAttribute Plain;
+			public ConsoleAttribute Attribute;
+			public int State;
+			public readonly int[] Parameters = new int[8];
+			public int Count;
+			public int Pending;
+			public int Code;
+			public int Color = -1;
+			public bool Bright;
+			public bool Dim;
+
+			public ProgramText(ConsoleAttribute plain)
+			{
+				Plain = plain;
+				Attribute = plain;
+			}
+		}
 
 		private static int Main()
 		{
@@ -88,29 +125,7 @@ namespace Alloy.Apps.Terminal
 
 		private static ReadOnlySpan<char> Command => new ReadOnlySpan<char>(s_command, 0, s_commandLength);
 
-		// The keyboard reports virtual keys and there is no shift handling yet, so only these type text (as MetalOS)
-		private static char ToChar(ushort key)
-		{
-			if (key >= 'A' && key <= 'Z')
-				return (char)(key - 'A' + 'a');
-			if ((key >= '0' && key <= '9') || key == ' ')
-				return (char)key;
-			switch (key)
-			{
-				case VirtualKey.OemPeriod:
-					return '.';
-				case VirtualKey.OemComma:
-					return ',';
-				case VirtualKey.OemMinus:
-					return '-';
-				case VirtualKey.OemSlash:
-					return '/';
-				default:
-					return '\0';
-			}
-		}
-
-		// Starts the command with its own stdout and stderr pipes, so its errors can show in red; false if it couldn't be started
+		// Starts the command with its own stdout and stderr pipes, so its errors can show in red, and a stdin pipe for what is typed while it runs; the start data tells it its streams are a terminal's. False if it couldn't be started
 		private static bool Launch(string commandLine)
 		{
 			if (!Pipe.Create(out long outRead, out long outWrite))
@@ -121,10 +136,25 @@ namespace Alloy.Apps.Terminal
 				Kernel.Close(outWrite);
 				return false;
 			}
+			if (!Pipe.Create(out long inRead, out long inWrite))
+			{
+				Kernel.Close(outRead);
+				Kernel.Close(outWrite);
+				Kernel.Close(errRead);
+				Kernel.Close(errWrite);
+				return false;
+			}
 			StartInfo info = default;
+			info.StdInput = (ulong)inRead;
 			info.StdOutput = (ulong)outWrite;
 			info.StdError = (ulong)errWrite;
-			long child = Kernel.CreateProcess(commandLine, 0, info);
+			ConsoleStart console = default;
+			console.Magic = ConsoleStart.Signature;
+			console.Columns = (short)s_console.Text.Columns;
+			console.Rows = (short)Math.Max(s_console.Rows, 1);
+			console.CursorX = (short)s_console.Text.Column;
+			console.CursorY = (short)Math.Min(s_console.Text.LineCount - 1, Math.Max(s_console.Rows, 1) - 1);
+			long child = Kernel.CreateProcess(commandLine, info, console);
 
 			// The child holds its own ends now, so its exit is what ends the pipes
 			Kernel.Close(outWrite);
@@ -133,19 +163,226 @@ namespace Alloy.Apps.Terminal
 			{
 				Kernel.Close(outRead);
 				Kernel.Close(errRead);
+				Kernel.Close(inRead);
+				Kernel.Close(inWrite);
 				return false;
 			}
 			s_childOutput = outRead;
 			s_childErrors = errRead;
+			s_childInput = inWrite;
+			s_childInputRead = inRead;
 			s_child = child;
+			s_pendingLength = 0;
+			s_inputEnded = false;
+			s_outputText = new ProgramText(ConsoleAttribute.Normal);
+			s_errorText = new ProgramText(ConsoleAttribute.Error);
 			return true;
 		}
 
+		// A character the console's font has for one it has not: the lines of a drawn box, the curled quotes and the dashes have plain ones, and anything else shows as a question mark
+		private static char Plain(int code)
+		{
+			if (code >= 0x2500 && code <= 0x257F)
+			{
+				if (code == 0x2550)
+					return '=';
+				if (code == 0x2551)
+					return '|';
+				return code > 0x250B ? '+' : (code & 3) < 2 ? '-' : '|';
+			}
+			switch (code)
+			{
+				case 0xA0:
+					return ' ';
+				case 0x2018:
+				case 0x2019:
+					return '\'';
+				case 0x201C:
+				case 0x201D:
+					return '"';
+				case 0x2013:
+				case 0x2014:
+					return '-';
+				case 0x2026:
+					return '.';
+				case 0xB7:
+				case 0x2022:
+					return '*';
+				default:
+					return '?';
+			}
+		}
+
+		// The colors a program asks for (the m sequence): the sixteen of a terminal, bright and dim, and back to the stream's own; a background is not drawn
+		private static void SetColor(ProgramText text)
+		{
+			for (int i = 0; i <= text.Count; i++)
+			{
+				int value = text.Parameters[i];
+				if (value == 0)
+				{
+					text.Color = -1;
+					text.Bright = text.Dim = false;
+				}
+				else if (value == 1)
+				{
+					text.Bright = true;
+				}
+				else if (value == 2)
+				{
+					text.Dim = true;
+				}
+				else if (value == 22)
+				{
+					text.Bright = text.Dim = false;
+				}
+				else if (value >= 30 && value <= 37)
+				{
+					text.Color = value - 30;
+				}
+				else if (value == 39)
+				{
+					text.Color = -1;
+				}
+				else if (value >= 90 && value <= 97)
+				{
+					text.Color = value - 90 + 8;
+				}
+				else if (value == 38 || value == 48)
+				{
+					// A color by number or by its red, green and blue takes the values after it: one of the sixteen is used, the rest passed over
+					int kind = i < text.Count ? text.Parameters[i + 1] : 0;
+					if (kind == 5 && i + 2 <= text.Count && value == 38 && text.Parameters[i + 2] < 16)
+						text.Color = text.Parameters[i + 2];
+					i += kind == 5 ? 2 : kind == 2 ? 4 : 0;
+				}
+			}
+			if (text.Color >= 0)
+				text.Attribute = (ConsoleAttribute)((int)ConsoleAttribute.Color + (text.Bright && text.Color < 8 ? text.Color + 8 : text.Color));
+			else
+				text.Attribute = text.Bright ? ConsoleAttribute.Bright : text.Dim ? ConsoleAttribute.Dim : text.Plain;
+			s_console.Text.SetAttribute(text.Attribute);
+		}
+
+		// An escape sequence a program sent, by its last character. The screen here is lines that scroll, so the cursor moves along the line it is on and no further: clearing the screen, erasing in the line, a column to go to and the colors are what is done, and the rest is passed over
+		private static void Control(ProgramText text, char final)
+		{
+			TextBuffer screen = s_console.Text;
+			int first = text.Parameters[0];
+			switch (final)
+			{
+				case 'J':
+					if (first == 2 || first == 3)
+					{
+						screen.Clear();
+						s_console.Scroll = 0;
+					}
+					break;
+
+				case 'K':
+					if (first == 0)
+					{
+						screen.EraseToEnd();
+					}
+					else if (first == 2)
+					{
+						int column = screen.Column;
+						screen.MoveTo(0);
+						screen.EraseToEnd();
+						screen.MoveTo(column);
+					}
+					break;
+
+				case 'G':
+					screen.MoveTo(Math.Max(first, 1) - 1);
+					break;
+
+				case 'C':
+					screen.MoveTo(screen.Column + Math.Max(first, 1));
+					break;
+
+				case 'D':
+					screen.MoveTo(screen.Column - Math.Max(first, 1));
+					break;
+
+				case 'm':
+					SetColor(text);
+					break;
+			}
+		}
+
+		// What a program wrote, onto the screen: UTF-8, with a form feed clearing the screen (which is how top redraws in place) and the escape sequences of a terminal
+		private static void WriteProgram(ProgramText text, ReadOnlySpan<byte> bytes)
+		{
+			TextBuffer screen = s_console.Text;
+			screen.SetAttribute(text.Attribute);
+			foreach (byte value in bytes)
+			{
+				if (text.State == 1)
+				{
+					// After the escape: a sequence with numbers, one that ends at a bell (a title), or a single character
+					text.State = value == '[' ? 2 : value == ']' ? 3 : 0;
+					text.Count = 0;
+					text.Parameters[0] = 0;
+				}
+				else if (text.State == 2)
+				{
+					if (value >= '0' && value <= '9')
+					{
+						text.Parameters[text.Count] = Math.Min(text.Parameters[text.Count] * 10 + value - '0', 9999);
+					}
+					else if (value == ';')
+					{
+						text.Count = Math.Min(text.Count + 1, text.Parameters.Length - 1);
+						text.Parameters[text.Count] = 0;
+					}
+					else if (value >= 0x40 && value <= 0x7E)
+					{
+						text.State = 0;
+						Control(text, (char)value);
+					}
+				}
+				else if (text.State == 3)
+				{
+					text.State = value == 7 ? 0 : value == 0x1B ? 4 : 3;
+				}
+				else if (text.State == 4)
+				{
+					text.State = value == '\\' ? 0 : 3;
+				}
+				else if (value == 0x1B)
+				{
+					text.State = 1;
+				}
+				else if (value == '\f')
+				{
+					screen.Clear();
+					s_console.Scroll = 0;
+				}
+				else if (value < 0x80)
+				{
+					text.Pending = 0;
+					screen.Write((char)value);
+				}
+				else if (value >= 0xC0)
+				{
+					text.Pending = value >= 0xF0 ? 3 : value >= 0xE0 ? 2 : 1;
+					text.Code = value & (0x3F >> text.Pending);
+				}
+				else if (text.Pending > 0)
+				{
+					text.Code = (text.Code << 6) | (value & 0x3F);
+					if (--text.Pending == 0)
+						screen.Write(Plain(text.Code));
+				}
+			}
+			screen.SetAttribute(ConsoleAttribute.Normal);
+		}
+
 		// Moves what one of the child's pipes holds into the console without blocking; true once that pipe is finished
-		private static bool Drain(long pipe, ConsoleAttribute attribute, ref int budget)
+		private static bool Drain(long pipe, ProgramText text, ref int budget)
 		{
 			Span<byte> buffer = stackalloc byte[256];
-			Span<char> text = stackalloc char[256];
 			while (budget > 0)
 			{
 				long available = Pipe.Available(pipe);
@@ -154,12 +391,58 @@ namespace Alloy.Apps.Terminal
 				long read = Pipe.Read(pipe, buffer.Slice(0, (int)Math.Min(Math.Min(available, budget), 256)));
 				if (read <= 0)
 					return true;
-				for (int i = 0; i < read; i++)
-					text[i] = (char)buffer[i];
-				Write(text.Slice(0, (int)read), attribute);
+
+				// What was typed before this is no longer the end of the line, so Backspace leaves the screen alone for it
+				s_shown = 0;
+				WriteProgram(text, buffer.Slice(0, (int)read));
 				budget -= (int)read;
 			}
 			return false;
+		}
+
+		// Sends the program as much of what was typed as its pipe has room for, so the terminal never waits on a program that is not reading; once the input is ended and all of it sent, the pipe is closed, which is the end of the file to the program
+		private static void SendInput()
+		{
+			if (s_childInput == 0)
+				return;
+			if (s_pendingLength != 0)
+			{
+				long waiting = Pipe.Available(s_childInputRead);
+				int sent = waiting < 0 ? 0 : Math.Min(Pipe.Capacity - (int)waiting, s_pendingLength);
+				if (sent > 0)
+				{
+					Pipe.Write(s_childInput, new ReadOnlySpan<byte>(s_pending, 0, sent));
+					Array.Copy(s_pending, sent, s_pending, 0, s_pendingLength - sent);
+					s_pendingLength -= sent;
+				}
+			}
+			if (s_inputEnded && s_pendingLength == 0)
+			{
+				Kernel.Close(s_childInput);
+				s_childInput = 0;
+			}
+		}
+
+		// The line typed to the running program goes to it with the line end Windows programs and Alloy's own both read; more than the terminal can hold for a program that is not reading is dropped
+		private static void SendLine(bool ended)
+		{
+			if (s_childInput == 0 || s_inputEnded)
+				return;
+			string typed = new string(Command);
+			if (typed.Length != 0 && !ended && typed.IndexOf('\x1A') < 0)
+				Remember(typed);
+			byte[] bytes = System.Text.Encoding.UTF8.GetBytes(ended ? typed : typed + "\r\n");
+			if (bytes.Length <= s_pending.Length - s_pendingLength)
+			{
+				Array.Copy(bytes, 0, s_pending, s_pendingLength, bytes.Length);
+				s_pendingLength += bytes.Length;
+			}
+			s_commandLength = 0;
+			s_shown = 0;
+			s_historyIndex = s_history.Count;
+			s_inputEnded = ended;
+			s_console.Text.Write('\n');
+			SendInput();
 		}
 
 		private static void FinishCommand()
@@ -167,7 +450,13 @@ namespace Alloy.Apps.Terminal
 			Kernel.Close(s_childOutput);
 			Kernel.Close(s_childErrors);
 			Kernel.Close(s_child);
-			s_childOutput = s_childErrors = s_child = 0;
+			if (s_childInput != 0)
+				Kernel.Close(s_childInput);
+			Kernel.Close(s_childInputRead);
+			s_childOutput = s_childErrors = s_child = s_childInput = s_childInputRead = 0;
+			s_commandLength = 0;
+			s_shown = 0;
+			s_pendingLength = 0;
 			if (s_console.Text.CurrentLength != 0)
 				s_console.Text.Write('\n');
 			ShowPrompt();
@@ -181,20 +470,38 @@ namespace Alloy.Apps.Terminal
 			s_historyIndex = s_history.Count;
 		}
 
+		// How long the line being typed may get: a command's limit at the prompt, and for a running program what is left of the line the cursor is on
+		private static int TypingLimit => s_childOutput == 0 ? CommandLimit : Math.Min(s_commandLength + Math.Max(s_console.Text.Columns - 1 - s_console.Text.Column, 0), MaxInputLength);
+
+		private static void Type(char c)
+		{
+			if (s_commandLength >= TypingLimit)
+				return;
+			s_command[s_commandLength++] = c;
+			s_console.Text.Write(c);
+			s_shown++;
+		}
+
+		// Takes back the last character typed, on screen too while it is still the end of the line there
+		private static void Untype()
+		{
+			if (s_commandLength == 0)
+				return;
+			s_commandLength--;
+			if (s_shown != 0)
+			{
+				s_shown--;
+				s_console.Text.Backspace();
+			}
+		}
+
 		// Swaps the line being typed for another (from the history), on screen too
 		private static void ReplaceCommand(ReadOnlySpan<char> text)
 		{
 			while (s_commandLength != 0)
-			{
-				s_commandLength--;
-				s_console.Text.Backspace();
-			}
-			int limit = CommandLimit;
-			for (int i = 0; i < text.Length && s_commandLength < limit; i++)
-			{
-				s_command[s_commandLength++] = text[i];
-				s_console.Text.Write(text[i]);
-			}
+				Untype();
+			foreach (char c in text)
+				Type(c);
 		}
 
 		private static void ShowHelp()
@@ -204,7 +511,9 @@ namespace Alloy.Apps.Terminal
 			Write("Built in: ", ConsoleAttribute.Dim);
 			Write("help clear cd pwd ls cat write append mkdir rm mv\n", ConsoleAttribute.Normal);
 			Write("Keys: ", ConsoleAttribute.Dim);
-			Write("Up/Down history, PgUp/PgDn scroll, Ctrl+L clear\n", ConsoleAttribute.Normal);
+			Write("Up/Down history, PgUp/PgDn scroll, Ctrl+L clear, Ctrl+V paste\n", ConsoleAttribute.Normal);
+			Write("To a running program: ", ConsoleAttribute.Dim);
+			Write("a line at Enter, Ctrl+Z ends its input as Windows programs take it, Ctrl+D closes it\n", ConsoleAttribute.Normal);
 		}
 
 		private static void ClearScreen()
@@ -213,6 +522,7 @@ namespace Alloy.Apps.Terminal
 			s_console.Scroll = 0;
 			ShowPrompt();
 			s_console.Text.Write(Command);
+			s_shown = s_commandLength;
 		}
 
 		private static void RunCommand()
@@ -226,6 +536,7 @@ namespace Alloy.Apps.Terminal
 			string typed = new string(Command);
 			Remember(typed);
 			s_commandLength = 0;
+			s_shown = 0;
 			if (typed == "help")
 			{
 				ShowHelp();
@@ -394,6 +705,11 @@ namespace Alloy.Apps.Terminal
 				s_ctrl = pressed;
 				return;
 			}
+			if (key == VirtualKey.Shift || key == VirtualKey.LeftShift || key == VirtualKey.RightShift)
+			{
+				s_shift = pressed;
+				return;
+			}
 			if (!pressed)
 				return;
 
@@ -405,41 +721,48 @@ namespace Alloy.Apps.Terminal
 				return;
 			}
 
-			// Other input is ignored while a command runs (it has no stdin to send it to)
-			if (s_childOutput != 0)
+			// While a command runs what is typed is a line for it, edited here and sent at Enter; once its input is ended there is nobody to type to
+			bool running = s_childOutput != 0;
+			if (running && (s_childInput == 0 || s_inputEnded))
 				return;
 			s_console.Scroll = 0;
-			if (s_ctrl && key == 'L')
+			if (s_ctrl && key == 'L' && !running)
 			{
 				ClearScreen();
 				return;
 			}
 			if (s_ctrl && key == 'V')
 			{
-				// The clipboard's first line joins the command, up to its limit
+				// The clipboard's first line joins what is being typed, up to its limit
 				foreach (char c in Clipboard.GetText())
 				{
 					if (c == '\n' || c == '\r')
 						break;
-					if (c < ' ' || c > '~' || s_commandLength >= CommandLimit)
-						continue;
-					s_command[s_commandLength++] = c;
-					s_console.Text.Write(c);
+					if (c >= ' ' && c <= '~')
+						Type(c);
 				}
+				return;
+			}
+			if (s_ctrl && running && (key == 'Z' || key == 'D'))
+			{
+				// Ctrl+Z goes to the program at the end of the line, where a Windows program takes it for the end of its input; Ctrl+D sends what was typed and closes the pipe, which is the end to any program
+				s_console.Text.Write(key == 'Z' ? "^Z" : "^D");
+				if (key == 'Z')
+					s_command[s_commandLength++] = '\x1A';
+				SendLine(key == 'D');
 				return;
 			}
 			switch (key)
 			{
 				case VirtualKey.Return:
-					RunCommand();
+					if (running)
+						SendLine(false);
+					else
+						RunCommand();
 					break;
 
 				case VirtualKey.Back:
-					if (s_commandLength != 0)
-					{
-						s_commandLength--;
-						s_console.Text.Backspace();
-					}
+					Untype();
 					break;
 
 				case VirtualKey.Up:
@@ -456,12 +779,9 @@ namespace Alloy.Apps.Terminal
 					break;
 
 				default:
-					char c = ToChar(key);
-					if (c != '\0' && s_commandLength < CommandLimit)
-					{
-						s_command[s_commandLength++] = c;
-						s_console.Text.Write(c);
-					}
+					char typed = KeyMap.ToChar(key, s_shift);
+					if (typed != '\0')
+						Type(typed);
 					break;
 			}
 		}
@@ -478,15 +798,15 @@ namespace Alloy.Apps.Terminal
 			return false;
 		}
 
-		// Every tick collects a running command's output, which is also when its end is noticed (MetalOS does this on each paint)
+		// Every tick collects a running command's output, which is also when its end is noticed (MetalOS does this on each paint), and sends it what was typed that its pipe had no room for
 		private static bool OnTick(Gui gui)
 		{
-			s_console.ShowCursor = s_childOutput == 0;
 			if (s_childOutput == 0)
 				return false;
+			SendInput();
 			int budget = MaxDrainPerTick;
-			bool outputDone = Drain(s_childOutput, ConsoleAttribute.Normal, ref budget);
-			bool errorsDone = Drain(s_childErrors, ConsoleAttribute.Error, ref budget);
+			bool outputDone = Drain(s_childOutput, s_outputText, ref budget);
+			bool errorsDone = Drain(s_childErrors, s_errorText, ref budget);
 			if (outputDone && errorsDone)
 				FinishCommand();
 			return true;

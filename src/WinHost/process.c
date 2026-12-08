@@ -129,6 +129,39 @@ static BOOL PhxIsScript(const wchar_t* path)
 	return extension != NULL && (_wcsicmp(extension, L".cmd") == 0 || _wcsicmp(extension, L".bat") == 0);
 }
 
+// The programs this process started, by process id, the newest written over the oldest: what it may be asked of one later is which program it is, which is how a shell learns whether to wait for it
+#define PhxMaxChildren 32
+typedef struct { DWORD Id; wchar_t Program[MAX_PATH]; } PhxChild;
+static PhxChild s_children[PhxMaxChildren];
+static DWORD s_childCount;
+static PhxLock s_childLock;
+
+static void PhxRememberChild(DWORD id, const wchar_t* program)
+{
+	PhxLockAcquire(&s_childLock);
+	PhxChild* child = &s_children[s_childCount++ % PhxMaxChildren];
+	child->Id = id;
+	if (GetFullPathNameW(program, MAX_PATH, child->Program, NULL) == 0)
+		PhxWideCopy(child->Program, program, MAX_PATH);
+	PhxLockRelease(&s_childLock);
+}
+
+// The path of the program a process handle is running, when this process started it
+BOOL PhxChildProgram(HANDLE process, wchar_t* program)
+{
+	BOOL found = FALSE;
+	LONG64 id = PhxSyscall1(PhxSysGetProcessId, process);
+	PhxLockAcquire(&s_childLock);
+	for (int i = 0; i < PhxMaxChildren && !found && id > 0; i++)
+	{
+		found = s_children[i].Id == (DWORD)id;
+		if (found)
+			PhxWideCopy(program, s_children[i].Program, MAX_PATH);
+	}
+	PhxLockRelease(&s_childLock);
+	return found;
+}
+
 static ULONG64 PhxInheritable(HANDLE handle)
 {
 	return handle == NULL || handle == INVALID_HANDLE_VALUE || handle == PhxLogHandle || handle == PhxCurrentProcessHandle || handle == PhxCurrentThreadHandle ? 0 : (ULONG64)handle;
@@ -229,13 +262,15 @@ PHXAPI BOOL CreateProcessW(const wchar_t* application, wchar_t* commandLine, PVO
 		free(ownBlock);
 	free(quoted);
 
-	// The child's streams are the ones the caller names, or the caller's own; the kernel log needs no handle, being where a process with none writes
+	// The child's streams are the ones the caller names, or the caller's own, and the child is told which of them are the console's; the kernel log needs no handle, being where a process with none writes
 	BOOL named = startup != NULL && (startup->dwFlags & STARTF_USESTDHANDLES) != 0;
+	HANDLE streams[3] = { named ? startup->hStdInput : GetStdHandle(STD_INPUT_HANDLE), named ? startup->hStdOutput : GetStdHandle(STD_OUTPUT_HANDLE), named ? startup->hStdError : GetStdHandle(STD_ERROR_HANDLE) };
 	PhxStartInfo start;
 	memset(&start, 0, sizeof(start));
-	start.StdInput = PhxInheritable(named ? startup->hStdInput : GetStdHandle(STD_INPUT_HANDLE));
-	start.StdOutput = PhxInheritable(named ? startup->hStdOutput : GetStdHandle(STD_OUTPUT_HANDLE));
-	start.StdError = PhxInheritable(named ? startup->hStdError : GetStdHandle(STD_ERROR_HANDLE));
+	start.StdInput = PhxInheritable(streams[0]);
+	start.StdOutput = PhxInheritable(streams[1]);
+	start.StdError = PhxInheritable(streams[2]);
+	PhxDescribeConsole(streams, data);
 	start.Data = (ULONG64)data;
 	start.DataLength = dataLength;
 	LONG64 process = PhxSyscall4(PhxSysCreateProcess, line, lineLength, 0, &start);
@@ -250,6 +285,7 @@ PHXAPI BOOL CreateProcessW(const wchar_t* application, wchar_t* commandLine, PVO
 	information->hThread = PhxBaseCreateEventW(NULL, TRUE, FALSE, NULL);
 	information->dwProcessId = (DWORD)PhxSyscall1(PhxSysGetProcessId, process);
 	information->dwThreadId = information->dwProcessId;
+	PhxRememberChild(information->dwProcessId, program);
 	return TRUE;
 }
 

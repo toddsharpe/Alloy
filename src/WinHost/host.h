@@ -6,6 +6,7 @@
 #define PHXAPI __declspec(dllexport)
 
 typedef unsigned short USHORT;
+typedef short SHORT;
 typedef unsigned char BOOLEAN;
 typedef const wchar_t* PCWSTR;
 typedef const char* PCSTR;
@@ -28,7 +29,7 @@ typedef struct { union { NTSTATUS Status; PVOID Pointer; }; ULONG_PTR Informatio
 typedef struct { USHORT Length; USHORT MaximumLength; wchar_t* Buffer; } UNICODE_STRING;
 typedef struct { ULONG Length; HANDLE RootDirectory; UNICODE_STRING* ObjectName; ULONG Attributes; PVOID SecurityDescriptor; PVOID SecurityQualityOfService; } OBJECT_ATTRIBUTES;
 
-// What a host hands the host of a child it starts, through the kernel's start data: after this header three runs of UTF-16, each with its terminator (the command line, the environment block, the directory to start in or nothing)
+// What a host hands the host of a child it starts, through the kernel's start data: which of the three streams are the console's, with the size of its screen and where its cursor was, and after this header three runs of UTF-16, each with its terminator (the command line, the environment block, the directory to start in or nothing)
 #define PhxStartMagic 0x54535457
 typedef struct
 {
@@ -36,7 +37,23 @@ typedef struct
 	DWORD CommandLineChars;
 	DWORD EnvironmentChars;
 	DWORD DirectoryChars;
+	BYTE Streams[4];
+	SHORT Columns;
+	SHORT Rows;
+	SHORT CursorX;
+	SHORT CursorY;
 } PhxStartBlock;
+
+// What Alloy's terminal hands a program it starts (Alloy.Sdk ConsoleStart): the program's streams are the terminal's, whose screen is this many characters across and down with the cursor here
+#define PhxConsoleMagic 0x534E4F43
+typedef struct
+{
+	DWORD Magic;
+	SHORT Columns;
+	SHORT Rows;
+	SHORT CursorX;
+	SHORT CursorY;
+} PhxConsoleBlock;
 
 // PE32+ on disk and in memory (winnt.h), the fields the loader reads
 typedef struct
@@ -255,6 +272,7 @@ void PhxIoHandleClosing(HANDLE handle);
 void PhxMarkAsync(HANDLE handle);
 BOOL PhxIsAsync(HANDLE handle);
 PHXAPI BOOL CreatePipe(HANDLE* read, HANDLE* write, PVOID attributes, DWORD size);
+DWORD PhxBaseWaitForSingleObject(HANDLE handle, DWORD milliseconds);
 DWORD PhxBaseWaitForMultipleObjectsEx(DWORD count, const HANDLE* handles, BOOL waitAll, DWORD milliseconds, BOOL alertable);
 void PhxInitializePipes(void);
 HANDLE PhxPipeWriteSide(HANDLE handle);
@@ -274,6 +292,25 @@ PHXAPI BOOL GetOverlappedResultEx(HANDLE file, OVERLAPPED* overlapped, DWORD* by
 void PhxPostCompletion(HANDLE file, OVERLAPPED* overlapped, DWORD bytes, BOOL atOnce);
 void PhxPortHandleClosing(HANDLE handle);
 void PhxInitializeSnapshots(void);
+BOOL PhxChildProgram(HANDLE process, wchar_t* program);
+
+// The console (console.c): the two ends a handle may be, the keys and the screen
+#define PhxConsoleInput 1
+#define PhxConsoleOutput 2
+void PhxInitializeConsole(void);
+void PhxAttachConsole(const BYTE* streams, SHORT columns, SHORT rows, SHORT cursorX, SHORT cursorY);
+void PhxDescribeConsole(const HANDLE* streams, PhxStartBlock* block);
+int PhxConsoleKind(HANDLE handle);
+void PhxConsoleHandleClosing(HANDLE handle);
+void PhxConsoleDuplicated(HANDLE source, HANDLE duplicate);
+DWORD PhxConsoleRead(void* buffer, DWORD count, DWORD* moved, BOOL asFile);
+DWORD PhxConsoleWrite(const void* buffer, DWORD count, DWORD* moved);
+int PhxConsoleKey(void);
+BOOL PhxConsoleKeyWaiting(void);
+BOOL PhxConsoleInputHeld(void);
+int PhxConsoleName(const wchar_t* name);
+HANDLE PhxOpenConsoleDevice(const wchar_t* name, DWORD access);
+BOOL PhxBaseWriteConsoleW(HANDLE console, const void* buffer, DWORD count, DWORD* written, PVOID reserved);
 void PhxInitializeRegistry(void);
 void PhxSnapshotHandleClosing(HANDLE handle);
 BOOL PhxCloseSection(HANDLE handle, BOOL* result);
