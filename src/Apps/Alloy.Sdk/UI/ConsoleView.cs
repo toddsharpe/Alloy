@@ -3,7 +3,7 @@ using Alloy.Graphics;
 
 namespace Alloy.Sdk.UI
 {
-	// What a run of console text is, which picks its color (MetalOS ConsoleAttribute)
+	// What a run of console text is, which picks its color (MetalOS ConsoleAttribute); from Color on, the sixteen colors a program may ask a terminal for, in their usual order
 	public enum ConsoleAttribute : byte
 	{
 		Normal,
@@ -12,14 +12,15 @@ namespace Alloy.Sdk.UI
 		Error,
 		Dim,
 		Bright,
+		Color = 16,
 	}
 
-	// Scrollback of text lines: a fixed ring that wraps long lines and drops the oldest when full, so writes never fail (MetalOS TextBuffer)
+	// Scrollback of text lines: a fixed ring that wraps long lines and drops the oldest when full, so writes never fail (MetalOS TextBuffer). Text goes in at the cursor, which is the end of the newest line unless a program has moved it back along that line
 	public sealed class TextBuffer
 	{
 		public const int MaxLines = 256;
 		public const int MaxColumns = 160;
-		private const int TabWidth = 4;
+		private const int TabWidth = 8;
 
 		private readonly char[] _lines = new char[MaxLines * MaxColumns];
 		private readonly byte[] _attributes = new byte[MaxLines * MaxColumns];
@@ -27,6 +28,7 @@ namespace Alloy.Sdk.UI
 		private int _first;
 		private int _last;
 		private int _columns;
+		private int _column;
 		private byte _attribute;
 
 		public int Columns => _columns == 0 ? MaxColumns : _columns;
@@ -35,6 +37,9 @@ namespace Alloy.Sdk.UI
 		public int LineCount => _last + 1;
 
 		public int CurrentLength => _lengths[Slot(_last)];
+
+		// Where on the current line the next character goes
+		public int Column => _column;
 
 		// Wrap width for text written from now on
 		public void SetColumns(int columns) => _columns = columns <= 0 || columns > MaxColumns ? 0 : columns;
@@ -50,31 +55,44 @@ namespace Alloy.Sdk.UI
 		public void Write(char c)
 		{
 			if (c == '\n')
-			{
 				NewLine();
-			}
+			else if (c == '\r')
+				_column = 0;
+			else if (c == '\b')
+				_column = Math.Max(_column - 1, 0);
 			else if (c == '\t')
-			{
-				do
-				{
-					Put(' ');
-				}
-				while (CurrentLength % TabWidth != 0);
-			}
+				MoveTo((_column / TabWidth + 1) * TabWidth);
 			else if (c >= ' ' && c <= '~')
-			{
 				Put(c);
-			}
 		}
 
-		// Removes the last character of the current line; false if the line is empty
+		// Removes the last character of the current line, which the cursor is then after; false if the line is empty
 		public bool Backspace()
 		{
 			int slot = Slot(_last);
 			if (_lengths[slot] == 0)
 				return false;
-			_lengths[slot]--;
+			_column = --_lengths[slot];
 			return true;
+		}
+
+		// Moves the cursor along the current line; past the end of what is written the gap fills with spaces
+		public void MoveTo(int column)
+		{
+			int slot = Slot(_last);
+			_column = Math.Clamp(column, 0, Columns - 1);
+			while (_lengths[slot] < _column)
+			{
+				_attributes[slot * MaxColumns + _lengths[slot]] = _attribute;
+				_lines[slot * MaxColumns + _lengths[slot]++] = ' ';
+			}
+		}
+
+		// Drops what the current line holds from the cursor on
+		public void EraseToEnd()
+		{
+			int slot = Slot(_last);
+			_lengths[slot] = Math.Min(_lengths[slot], _column);
 		}
 
 		public void Clear()
@@ -82,6 +100,7 @@ namespace Alloy.Sdk.UI
 			_first = 0;
 			_last = 0;
 			_lengths[0] = 0;
+			_column = 0;
 		}
 
 		// Index 0 is the oldest line kept
@@ -93,11 +112,12 @@ namespace Alloy.Sdk.UI
 
 		private void Put(char c)
 		{
-			if (CurrentLength >= Columns)
+			if (_column >= Columns)
 				NewLine();
 			int slot = Slot(_last);
-			_attributes[slot * MaxColumns + _lengths[slot]] = _attribute;
-			_lines[slot * MaxColumns + _lengths[slot]++] = c;
+			_attributes[slot * MaxColumns + _column] = _attribute;
+			_lines[slot * MaxColumns + _column++] = c;
+			_lengths[slot] = Math.Max(_lengths[slot], _column);
 		}
 
 		private void NewLine()
@@ -107,6 +127,7 @@ namespace Alloy.Sdk.UI
 			else
 				_last++;
 			_lengths[Slot(_last)] = 0;
+			_column = 0;
 		}
 	}
 
@@ -160,16 +181,19 @@ namespace Alloy.Sdk.UI
 				y += LineHeight;
 			}
 
-			// A blinking block at the end of the newest line, when it's in view
+			// A blinking block where the next character goes on the newest line, when it's in view
 			if (ShowCursor && Scroll == 0 && Kernel.TickCount / 530 % 2 == 0 && end > first)
-				surface.FillRectangle(Bounds.X + PaddingX + Text.CurrentLength * Theme.Glyph, y - LineHeight, Theme.Glyph, Theme.Glyph, Theme.Ember);
+				surface.FillRectangle(Bounds.X + PaddingX + Text.Column * Theme.Glyph, y - LineHeight, Theme.Glyph, Theme.Glyph, Theme.Ember);
 			DrawScrollbar(surface, rows, count);
 		}
 
 		// Character cells across a width, inside the padding and clear of the scrollbar
 		private static int Cells(int pixels) => pixels > PaddingX + ScrollbarSpace ? (pixels - PaddingX - ScrollbarSpace) / Theme.Glyph : 1;
 
-		private static uint AttributeColor(byte attribute) => (ConsoleAttribute)attribute switch
+		// The sixteen colors, dark ones first, picked to read on the console's background, where black would not show
+		private static readonly uint[] s_colors = { 0x5C6068, 0xD9534F, 0x7FB069, 0xE0B050, 0x5B9BD5, 0xB07CC6, 0x4FB8B0, 0xC8CCD4, 0x8A8F98, 0xFF6B66, 0x9BD67F, 0xFFD166, 0x7DB8F2, 0xD19AE8, 0x6FE0D6, 0xFFFFFF };
+
+		private static uint AttributeColor(byte attribute) => attribute >= (byte)ConsoleAttribute.Color && attribute < (byte)ConsoleAttribute.Color + 16 ? s_colors[attribute - (byte)ConsoleAttribute.Color] : (ConsoleAttribute)attribute switch
 		{
 			ConsoleAttribute.Prompt => Theme.EmberText,
 			ConsoleAttribute.Punctuation => Theme.Steel,

@@ -465,7 +465,7 @@ PHXAPI int _pclose(FILE* stream)
 	return (int)code;
 }
 
-// A key at a time: there is no keyboard to ask, so the next byte of standard input stands for the next key, and what is put to the screen goes to standard output
+// A key at a time, from the console when there is one; without one there is no keyboard to ask, so the next byte of standard input stands for the next key, and what is put to the screen goes to standard output
 PHXAPI int _getch(void)
 {
 	BYTE value;
@@ -476,6 +476,9 @@ PHXAPI int _getch(void)
 		s_pushedKey = EOF;
 		return pushed;
 	}
+	int key = PhxConsoleKey();
+	if (key != -2)
+		return key < 0 ? EOF : key;
 	return ReadFile(GetStdHandle(STD_INPUT_HANDLE), &value, 1, &read, NULL) && read == 1 ? value : EOF;
 }
 
@@ -503,7 +506,7 @@ PHXAPI int _ungetch(int value)
 // No key is ever waiting: asking would mean reading, and a program that polls must not block
 PHXAPI int _kbhit(void)
 {
-	return s_pushedKey != EOF;
+	return s_pushedKey != EOF || PhxConsoleKeyWaiting();
 }
 
 PHXAPI wint_t _getwch(void)

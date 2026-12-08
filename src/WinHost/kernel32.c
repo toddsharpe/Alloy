@@ -133,14 +133,6 @@ PHXAPI DWORD GetErrorMode(void)
 	return 0;
 }
 
-// Ctrl+C never arrives, so a handler is accepted and never called
-PHXAPI BOOL SetConsoleCtrlHandler(PVOID handler, BOOL add)
-{
-	(void)handler;
-	(void)add;
-	return TRUE;
-}
-
 PHXAPI void OutputDebugStringA(const char* text)
 {
 	if (text != NULL)

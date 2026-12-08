@@ -27,9 +27,12 @@
 #define ReadFile PhxBaseReadFile
 #define WriteFile PhxBaseWriteFile
 #define SleepEx PhxBaseSleepEx
+#define WaitForSingleObject PhxBaseWaitForSingleObject
 #define WaitForSingleObjectEx PhxBaseWaitForSingleObjectEx
 #define WaitForMultipleObjectsEx PhxBaseWaitForMultipleObjectsEx
 #define GetConsoleMode PhxBaseGetConsoleMode
+#define ReadConsoleW PhxBaseReadConsoleW
+#define WriteConsoleW PhxBaseWriteConsoleW
 #define GetFileType PhxBaseGetFileType
 #define FormatMessageW PhxBaseFormatMessageW
 #define CreateEventW PhxBaseCreateEventW

@@ -47,6 +47,14 @@ namespace Alloy.Sdk
 			return SystemCall.Invoke(Syscall.CreateProcess, (ulong)bytes, (ulong)length, argument, startInfo.HasValue ? (ulong)&info : 0);
 		}
 
+		// Starts a program whose streams are a terminal's, which the start data tells it with the size of the screen
+		public static unsafe long CreateProcess(string commandLine, StartInfo startInfo, ConsoleStart console)
+		{
+			startInfo.Data = (ulong)&console;
+			startInfo.DataLength = (ulong)sizeof(ConsoleStart);
+			return CreateProcess(commandLine, 0, startInfo);
+		}
+
 		// A handle to a running process by id, waitable until it exits; negative once it has gone
 		public static long OpenProcess(int id) => SystemCall.Invoke(Syscall.OpenProcess, (ulong)id);
 
@@ -97,9 +105,25 @@ namespace Alloy.Sdk
 		}
 	}
 
-	// Anonymous pipes: a 4 KB kernel ring with a read end and a write end, the terminal's way of collecting a program's output
+	// What a terminal hands a program it starts, as the start data: the program's streams are the terminal's, whose screen is this many characters across and down with the cursor here. The Windows host reads it (src\WinHost\host.h) and gives the program a console
+	[StructLayout(LayoutKind.Sequential)]
+	public struct ConsoleStart
+	{
+		public const uint Signature = 0x534E4F43;
+
+		public uint Magic;
+		public short Columns;
+		public short Rows;
+		public short CursorX;
+		public short CursorY;
+	}
+
+	// Anonymous pipes: a 4 KB kernel ring with a read end and a write end, the terminal's way of collecting a program's output and of sending it what is typed
 	public static class Pipe
 	{
+		// What a pipe holds before a write to it waits for the reader
+		public const int Capacity = 4096;
+
 		public static unsafe bool Create(out long read, out long write)
 		{
 			long* ends = stackalloc long[2];

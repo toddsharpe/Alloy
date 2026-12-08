@@ -26,6 +26,7 @@ $programs = @(
 	@("shell.exe", "shell.c", "/MD"),
 	@("registry.exe", "registry.c advapi32.lib", "/MD"),
 	@("handles.exe", "handles.c", "/MD"),
+	@("devices.exe", "devices.c", "/MD"),
 	@("ports.exe", "ports.c ws2_32.lib", "/MD"),
 	@("seh.exe", "seh.c", "/MT"),
 	@("except.exe", "except.cpp", "/MT /EHsc"),

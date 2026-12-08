@@ -218,6 +218,11 @@ void PhxAdoptDuplicate(HANDLE source, HANDLE duplicate)
 DWORD GetFileType(HANDLE file)
 {
 	PhxOpenFile known;
+	if (PhxConsoleKind(file) != 0)
+	{
+		SetLastError(ERROR_SUCCESS);
+		return FILE_TYPE_CHAR;
+	}
 	if (!PhxFindOpenFile(file, &known))
 		return PhxBaseGetFileType(file);
 	SetLastError(ERROR_SUCCESS);

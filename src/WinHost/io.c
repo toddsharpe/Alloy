@@ -210,6 +210,14 @@ DWORD SleepEx(DWORD milliseconds, BOOL alertable)
 	return PhxAlertableWait(0, NULL, milliseconds) == WAIT_IO_COMPLETION ? WAIT_IO_COMPLETION : 0;
 }
 
+// A wait on the console for something typed is a wait on the pipe from the terminal, unless a line already read from it is still held here
+DWORD WaitForSingleObject(HANDLE handle, DWORD milliseconds)
+{
+	if (PhxConsoleKind(handle) == PhxConsoleInput && PhxConsoleInputHeld())
+		return WAIT_OBJECT_0;
+	return PhxBaseWaitForSingleObject(handle, milliseconds);
+}
+
 DWORD WaitForSingleObjectEx(HANDLE handle, DWORD milliseconds, BOOL alertable)
 {
 	return alertable ? PhxAlertableWait(1, &handle, milliseconds) : WaitForSingleObject(handle, milliseconds);
@@ -217,6 +225,11 @@ DWORD WaitForSingleObjectEx(HANDLE handle, DWORD milliseconds, BOOL alertable)
 
 DWORD WaitForMultipleObjectsEx(DWORD count, const HANDLE* handles, BOOL waitAll, DWORD milliseconds, BOOL alertable)
 {
+	for (DWORD i = 0; i < count && !waitAll; i++)
+	{
+		if (PhxConsoleKind(handles[i]) == PhxConsoleInput && PhxConsoleInputHeld())
+			return WAIT_OBJECT_0 + i;
+	}
 	if (!alertable || waitAll || count == 0 || count >= 16)
 		return PhxBaseWaitForMultipleObjectsEx(count, handles, waitAll, milliseconds, FALSE);
 	return PhxAlertableWait(count, handles, milliseconds);
@@ -249,6 +262,8 @@ static DWORD PhxReadNow(HANDLE file, void* buffer, DWORD count, DWORD* moved)
 	*moved = 0;
 	if (file == PhxLogHandle)
 		return ERROR_SUCCESS;
+	if (PhxConsoleKind(file) == PhxConsoleInput)
+		return PhxConsoleRead(buffer, count, moved, TRUE);
 	if (file == NULL || file == INVALID_HANDLE_VALUE || file == PhxCurrentThreadHandle || file == PhxCurrentProcessHandle)
 		return ERROR_INVALID_HANDLE;
 	LONG64 result = PhxSyscall3(PhxSysReadFile, file, buffer, count);
@@ -269,6 +284,8 @@ static DWORD PhxWriteNow(HANDLE file, const void* buffer, DWORD count, DWORD* mo
 		*moved = count;
 		return ERROR_SUCCESS;
 	}
+	if (PhxConsoleKind(file) == PhxConsoleOutput)
+		return PhxConsoleWrite(buffer, count, moved);
 	if (file == NULL || file == INVALID_HANDLE_VALUE || file == PhxCurrentThreadHandle || file == PhxCurrentProcessHandle)
 		return ERROR_INVALID_HANDLE;
 	LONG64 result = PhxSyscall3(PhxSysWriteFile, PhxPipeWriteSide(file), buffer, count);

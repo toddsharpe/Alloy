@@ -468,7 +468,17 @@ static BOOL PhxAdoptStartBlock(void)
 	}
 	if (directory[0] != 0)
 		SetCurrentDirectoryW(directory);
+	PhxAttachConsole(block->Streams, block->Columns, block->Rows, block->CursorX, block->CursorY);
 	return TRUE;
+}
+
+// A program Alloy's terminal started has all three of its streams on the terminal
+static void PhxAdoptConsoleBlock(void)
+{
+	static const BYTE all[3] = { 1, 1, 1 };
+	const PhxConsoleBlock* block = (const PhxConsoleBlock*)g_phx.Peb->StartData;
+	if (block != NULL && g_phx.Peb->StartDataLength >= sizeof(PhxConsoleBlock) && block->Magic == PhxConsoleMagic)
+		PhxAttachConsole(all, block->Columns, block->Rows, block->CursorX, block->CursorY);
 }
 
 static void PhxSetUnicodeString(BYTE* at, const wchar_t* text)
@@ -531,10 +541,13 @@ int wmain(int argc, wchar_t** argv)
 	PhxInitializePorts();
 	PhxInitializeSnapshots();
 	PhxInitializeRegistry();
+	PhxInitializeConsole();
 	PhxInitializeModules();
 	PhxInitializeHostExceptions();
 	PhxBuildEnvironment();
 	BOOL started = PhxAdoptStartBlock();
+	if (!started)
+		PhxAdoptConsoleBlock();
 	if (argc < 1)
 		PhxFatal(0xC0000135, "winhost: no program to run");
 
