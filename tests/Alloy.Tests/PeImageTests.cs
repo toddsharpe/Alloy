@@ -72,6 +72,25 @@ public class PeImageTests
 		Assert.Equal(-1, PeImage.Relocate(memory, relocations, pe.ImageBase, pe.ImageBase + 0x1000));
 	}
 
+	// The test host imports from Windows DLLs, as every Windows program does; an image with no import table is one of Alloy's own, linked whole
+	[Fact]
+	public void TellsWindowsProgramsFromAlloyImages()
+	{
+		byte[] file = HostImage();
+		Assert.True(PeImage.IsWindowsProgram(file.AsSpan(0, 1024)));
+		Assert.False(PeImage.IsWindowsProgram(file.AsSpan(0, 0x80)));
+		Assert.False(PeImage.IsWindowsProgram(new byte[1024]));
+
+		byte[] noImports = (byte[])file.Clone();
+		int optionalHeader = MemoryMarshal.Read<int>(file.AsSpan(0x3C)) + 24;
+		MemoryMarshal.Write(noImports.AsSpan(optionalHeader + 112 + PeImage.DirectoryImport * 8 + 4), 0u);
+		Assert.False(PeImage.IsWindowsProgram(noImports.AsSpan(0, 1024)));
+
+		string? kernel = FindKernel();
+		if (kernel is not null)
+			Assert.False(PeImage.IsWindowsProgram(File.ReadAllBytes(kernel).AsSpan(0, 1024)));
+	}
+
 	// Checks what the loader enforces on the real kernel.exe, when a build has produced one
 	[Fact]
 	public void KernelImageMeetsTheLoadersRules()

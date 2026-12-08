@@ -7,7 +7,7 @@ namespace Alloy.Apps.Init
 	// then an apps domain every domain-safe program starts in by default, the terminal first
 	internal static class Program
 	{
-		private static int Main()
+		private static int Main(string[] arguments)
 		{
 			Console.WriteLine("init: Alloy user mode is up");
 			long services = Domain.Create();
@@ -24,7 +24,48 @@ namespace Alloy.Apps.Init
 				Domain.SetDefault(apps);
 			Start(0, "term.exe");
 			Console.WriteLine("init: started the window manager, the network stack and the terminal");
+			if (arguments.Length > 0)
+				RunAll(string.Join(' ', arguments));
 			return 0;
+		}
+
+		// The kernel's run= argument, for tests that boot the VM: one command, or @ and a file of them, a line each
+		private static void RunAll(string argument)
+		{
+			if (!argument.StartsWith('@'))
+			{
+				Run(argument);
+				return;
+			}
+			byte[] list = File.ReadAllBytes(argument.Substring(1));
+			if (list == null)
+			{
+				Console.WriteLine($"init: could not read {argument.Substring(1)}");
+				return;
+			}
+			foreach (string line in System.Text.Encoding.ASCII.GetString(list).Split('\n'))
+			{
+				string commandLine = line.Trim();
+				if (commandLine.Length == 0 || commandLine[0] == '#')
+					continue;
+				Console.WriteLine($"init: run {commandLine}");
+				Run(commandLine);
+			}
+			Console.WriteLine("init: run done");
+		}
+
+		// One command with its output on the kernel log, and its exit code there when it ends
+		private static void Run(string commandLine)
+		{
+			long process = Kernel.CreateProcess(commandLine);
+			if (process < 0)
+			{
+				Console.WriteLine($"init: could not run {commandLine}");
+				return;
+			}
+			Kernel.Wait(process);
+			Console.WriteLine($"init: run exited {Kernel.ExitCode(process)}");
+			Kernel.Close(process);
 		}
 
 		// Into the domain, or wherever the kernel's default puts it when there is none

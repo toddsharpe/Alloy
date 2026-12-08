@@ -111,6 +111,20 @@ namespace Alloy.Abi
 			return true;
 		}
 
+		// Whether the start of a file is a PE32+ image for x64 with an import table: Alloy's own images are linked whole and have none, a Windows program always has one
+		public static bool IsWindowsProgram(ReadOnlySpan<byte> start)
+		{
+			if (start.Length < 0x40 || Read<ushort>(start, 0) != DosMagic)
+				return false;
+			int nt = Read<int>(start, 0x3C);
+			int optionalHeader = nt + 4 + FileHeaderSize;
+			if (nt < 0 || optionalHeader > start.Length - DataDirectoryOffset - 16 || Read<uint>(start, nt) != NtSignature)
+				return false;
+			if (Read<ushort>(start, nt + 4) != MachineAmd64 || Read<ushort>(start, optionalHeader) != OptionalMagic64 || Read<uint>(start, optionalHeader + 108) <= DirectoryImport)
+				return false;
+			return Read<uint>(start, optionalHeader + DataDirectoryOffset + DirectoryImport * 8 + 4) != 0;
+		}
+
 		public PeSection GetSection(int index)
 		{
 			if ((uint)index >= (uint)SectionCount)

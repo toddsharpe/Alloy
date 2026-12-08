@@ -68,10 +68,11 @@ namespace Alloy.Kernel.Ps
 		public override bool IsSignaled => _exited;
 
 		// The image is the command line's first word, looked up from the current directory, then under /bin, then with .exe added; the file read whole into a heap block the caller frees
-		private static bool TryResolve(ReadOnlySpan<char> directory, ReadOnlySpan<char> name, Span<char> path, out int length, out byte[] data)
+		private static bool TryResolve(ReadOnlySpan<char> directory, ReadOnlySpan<char> name, Span<char> path, out int length, out byte[] data, out bool windows)
 		{
 			length = 0;
 			data = null;
+			windows = false;
 			bool bare = name.IndexOf('/') < 0 && name.IndexOf('\\') < 0;
 			Span<char> candidate = stackalloc char[300];
 			for (int attempt = 0; attempt < 3; attempt++)
@@ -85,12 +86,16 @@ namespace Alloy.Kernel.Ps
 				length = Paths.Resolve(directory, writer.Written, path);
 				if (length < 0)
 					continue;
-				data = Storage.LoadFile(path.Slice(0, length));
+				windows = Storage.IsWindowsProgram(path.Slice(0, length));
+				data = Storage.LoadFile(windows ? WindowsHost : path.Slice(0, length));
 				if (data != null)
 					return true;
 			}
 			return false;
 		}
+
+		// A Windows program runs inside the host, which loads it: the host's image, with the program's resolved path as the first word of its command line
+		private const string WindowsHost = "/bin/winhost.exe";
 
 		// Loads a PE from the root file system and starts its first thread; null if the image is unusable
 		// It runs in domain when one is given and the image is domain-safe; an unsafe image gets its own address space, or null if the domain was required
@@ -98,9 +103,13 @@ namespace Alloy.Kernel.Ps
 		{
 			int space = commandLine.IndexOf(' ');
 			Span<char> resolved = stackalloc char[300];
-			if (commandLine.Length == 0 || !TryResolve(currentDirectory, space < 0 ? commandLine : commandLine.Slice(0, space), resolved, out int pathLength, out byte[] data))
+			if (commandLine.Length == 0 || !TryResolve(currentDirectory, space < 0 ? commandLine : commandLine.Slice(0, space), resolved, out int pathLength, out byte[] data, out bool windows))
 				return null;
-			KProcess process = CreateFrom(resolved.Slice(0, pathLength), data, commandLine, argument, currentDirectory, stdInput, stdOutput, stdError, domain, required);
+			ReadOnlySpan<char> arguments = space < 0 ? default : commandLine.Slice(space);
+			Span<char> hostLine = stackalloc char[pathLength + arguments.Length];
+			resolved.Slice(0, pathLength).CopyTo(hostLine);
+			arguments.CopyTo(hostLine.Slice(pathLength));
+			KProcess process = CreateFrom(resolved.Slice(0, pathLength), data, windows ? hostLine : commandLine, argument, currentDirectory, stdInput, stdOutput, stdError, windows ? null : domain, required && !windows);
 			Heap.Free(data);
 			return process;
 		}

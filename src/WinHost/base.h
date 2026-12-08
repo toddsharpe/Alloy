@@ -1,0 +1,24 @@
+// Force-included into the Win32 layer's files when they are compiled for the host: each function the host replaces keeps its code under a Base name the host may hand on to
+#pragma once
+
+#define GetModuleHandleW PhxBaseGetModuleHandleW
+#define GetModuleHandleExW PhxBaseGetModuleHandleExW
+#define LoadLibraryExW PhxBaseLoadLibraryExW
+#define FreeLibrary PhxBaseFreeLibrary
+#define GetProcAddress PhxBaseGetProcAddress
+#define GetModuleFileNameW PhxBaseGetModuleFileNameW
+#define GetCommandLineW PhxBaseGetCommandLineW
+#define GetEnvironmentVariableW PhxBaseGetEnvironmentVariableW
+#define GetStartupInfoW PhxBaseGetStartupInfoW
+#define RtlLookupFunctionEntry PhxBaseRtlLookupFunctionEntry
+#define RtlPcToFileHeader PhxBaseRtlPcToFileHeader
+#define RtlCaptureStackBackTrace PhxBaseRtlCaptureStackBackTrace
+#define RtlUnwindEx PhxBaseRtlUnwindEx
+#define RtlRestoreContext PhxBaseRtlRestoreContext
+#define AddVectoredExceptionHandler PhxBaseAddVectoredExceptionHandler
+#define SetUnhandledExceptionFilter PhxBaseSetUnhandledExceptionFilter
+#define UnhandledExceptionFilter PhxBaseUnhandledExceptionFilter
+#define RaiseException PhxBaseRaiseException
+#define ExitProcess PhxBaseExitProcess
+#define TerminateProcess PhxBaseTerminateProcess
+#define CreateThread PhxBaseCreateThread

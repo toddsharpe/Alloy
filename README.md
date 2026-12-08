@@ -65,6 +65,14 @@ Ultimate Doom running fullscreen as a ring-3 process:
 
 ![Doom](images/doom.png)
 
+## Windows programs
+
+Alloy runs unmodified Windows x64 console programs. When the file a process is created from is a PE image with an import table, which none of Alloy's own images has, the kernel starts `winhost.exe` in its place with the program's path. The host is the Win32 layer plus a loader: it maps the executable at its preferred base, applies relocations, loads the DLLs it names from beside it or from `C:\Windows\System32` (`C:` is the Alloy volume's root), binds imports to the Win32 functions the host exports under the system DLLs' names, sets up thread-local storage and runs TLS callbacks and DLL entry points, then calls the entry point. A function the host doesn't have yet becomes a stub that names itself in the kernel log if it is ever called, so a program finds out what it is missing when it gets there and not at load.
+
+What works today is what a program linked with a static C runtime needs: C and C++ built with `/MT`, including structured exceptions (faults reach `__except` filters, `__finally` blocks run, `longjmp` unwinds) and C++ exceptions through frames with destructors, threads with `__declspec(thread)` data, DLLs loaded by import or by `LoadLibrary`, files and directories, the environment and the command line.
+
+`scripts\wintest.ps1` builds the programs in `tests\WinApps` with the stock MSVC tools, runs them on the VM and compares each one's output and exit code with what the same binary printed on Windows (`-Capture` records that).
+
 ## Requirements
 
 - Windows with Hyper-V; being in the Hyper-V Administrators group is enough, no elevation
@@ -78,6 +86,7 @@ scripts\build.ps1                                       # images, then build\All
 scripts\new_vm.ps1                                      # once: Gen2 VM 'Alloy', COM1 on \\.\pipe\alloy_com1
 scripts\boot_test.ps1 -Until 'Alloy Kernel: ready'  # boot, check COM1, power off
 dotnet test tests\Alloy.Tests                         # host tests
+scripts\wintest.ps1                                     # Windows programs on the VM, against their output on Windows
 ```
 
 `scripts\stop_vm.ps1` asks the guest to shut down and turns the VM off if it doesn't. `scripts\read_com1.ps1` dumps raw serial output and `scripts\screenshot.ps1` saves the VM's screen, both useful when a boot hangs before printing a full line. `scripts\send_input.ps1 -Keys Ctrl+Esc,Enter -Click 960,540 -Drag 1200,511,500,200` types, clicks and drags in the running VM. `dotnet run --project tools\PageProbe -- <url>` loads a page on the host with the SDK's parser, cascade, scripts and layout and reports script errors and timings. `tools\UnwindCheck\build.ps1` builds a harness that runs the Win32 layer's RtlVirtualUnwind and Windows' own over every instruction of an image (`unwindcheck.exe <image.exe> <addresses>`, addresses from `dumpbin /DISASM`) and reports where they disagree; the runtime walks managed stacks with it, so it must match exactly.
@@ -93,6 +102,7 @@ dotnet test tests\Alloy.Tests                         # host tests
 | `src/Boot` | The UEFI loader, `BOOTX64.EFI` |
 | `src/Kernel` | The kernel, `kernel.exe`; `Platform` holds the Hyper-V drivers, `Io` the GPT reader, sector cache and FAT32, which the host tests compile too |
 | `src/Win32` | The freestanding C and MASM layer that gives NativeAOT's runtime the Win32 imports it expects, on top of syscalls |
+| `src/WinHost` | `winhost.exe`, which runs Windows programs: a PE loader, exception dispatch and unwinding, and the Win32 and C runtime functions it exports to them, on top of `src/Win32` |
 | `src/Apps` | The ring-3 programs, stock .NET published with NativeAOT, and `Alloy.Sdk` they share |
 | `src/User` | Doom (doomgeneric linked into a C# user image with its own small C runtime), the user-mode runtime pieces, and a kernel test image |
 | `src/Graphics` | Surfaces, the bitmap font, icons and the theme shared by the kernel console and the apps |
@@ -101,3 +111,4 @@ dotnet test tests\Alloy.Tests                         # host tests
 | `tools/BuildImage` | Builds the VHDX: a FAT32 EFI system partition from `build\esp` and a FAT32 Alloy partition from `build\os` |
 | `tools/PageProbe` | Loads real pages on the host through the SDK's web stack |
 | `tests/Alloy.Tests` | Host tests over code shared with the images |
+| `tests/WinApps` | Windows programs built for Windows, and what each prints there; `scripts\wintest.ps1` runs them on the VM |

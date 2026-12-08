@@ -1,0 +1,8 @@
+import: 2 + 3 = 5, data 31337
+counter 1001 1002
+counter on another thread 1001, attached 101
+LoadLibrary plugin.dll, same handle 1
+GetProcAddress: 42, SHOUTED, missing 0000000000000000
+kernel32 1, GetCurrentProcessId 1
+missing library 0000000000000000, error 126
+exit 0
