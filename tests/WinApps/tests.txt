@@ -1,5 +1,7 @@
 # The Windows programs the host is tested with, one command line each, run from /winapps on the VM and from build\winapps on Windows; scripts\wintest.ps1 compares the two
 hello_mt.exe one "two words" three
+hello_md.exe one "two words" three
+crt.exe
 seh.exe
 except.exe
 threads.exe

@@ -22,3 +22,11 @@
 #define ExitProcess PhxBaseExitProcess
 #define TerminateProcess PhxBaseTerminateProcess
 #define CreateThread PhxBaseCreateThread
+#define __stdio_common_vsprintf PhxBase__stdio_common_vsprintf
+#define __stdio_common_vsprintf_s PhxBase__stdio_common_vsprintf_s
+#define __stdio_common_vsnprintf_s PhxBase__stdio_common_vsnprintf_s
+#define _cexit PhxBase_cexit
+#define abort PhxBaseabort
+#define terminate PhxBaseterminate
+#define strtoul PhxBasestrtoul
+#define strtoull PhxBasestrtoull

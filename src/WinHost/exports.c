@@ -15,11 +15,14 @@ PHX_WIN32_FUNCTIONS(PHX_EXPORT)
 
 PHX_CRT_FUNCTIONS(PHX_EXPORT)
 
-// libvcruntime's, which vcruntime140.dll exports: the memory functions every compiler emits calls to
+// libvcruntime's, which vcruntime140.dll exports: the memory functions every compiler emits calls to, and setjmp with its longjmp
 PHX_EXPORT(memcpy)
 PHX_EXPORT(memmove)
 PHX_EXPORT(memset)
 PHX_EXPORT(memcmp)
+PHX_EXPORT(longjmp)
+PHX_EXPORT(__intrinsic_setjmp)
+PHX_EXPORT(__intrinsic_setjmpex)
 
 // The host's own that the compiler knows as intrinsics, whose built-in declarations cannot carry the export
 PHX_EXPORT(strcat)
@@ -28,3 +31,21 @@ PHX_EXPORT(wcslen)
 PHX_EXPORT(wcscpy)
 PHX_EXPORT(wcscat)
 PHX_EXPORT(wcscmp)
+
+// More of the same in crt_math.c and crt_misc.c: math and integer helpers the compiler declares for itself
+#define PHX_INTRINSIC_FUNCTIONS(X) \
+	X(fabs) X(lrint) X(fma) X(_hypot) X(_dclass) X(_fdclass) X(_ldclass) X(_dtest) X(_fdtest) X(_ldtest) X(_hypotf) X(lrintf) X(fmaf) X(asinf) X(atanf) X(atan2f) X(expf) X(logf) X(log2f) X(log10f) X(powf) \
+	X(sinhf) X(coshf) X(tanhf) X(abs) X(labs) X(llabs) X(_abs64) X(_rotl) X(_rotr) X(_lrotl) X(_lrotr) X(_rotl64) X(_rotr64) X(_byteswap_ushort) X(_byteswap_ulong) X(_byteswap_uint64)
+
+PHX_INTRINSIC_FUNCTIONS(PHX_EXPORT)
+__pragma(comment(linker, "/EXPORT:div=PhxDiv"))
+__pragma(comment(linker, "/EXPORT:ldiv=PhxLongDiv"))
+__pragma(comment(linker, "/EXPORT:lldiv=PhxLongLongDiv"))
+
+// The layer's that only programs call: the rest of win32.asm's math, and the startup calls that have nothing left to do
+PHX_EXPORT(atan2)
+PHX_EXPORT(log2)
+PHX_EXPORT(log10)
+PHX_EXPORT(_configure_narrow_argv)
+PHX_EXPORT(_initialize_narrow_environment)
+PHX_EXPORT(_seh_filter_dll)

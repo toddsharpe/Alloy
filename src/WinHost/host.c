@@ -17,9 +17,9 @@ int PhxFormat(char* buffer, size_t capacity, const char* format, ...)
 {
 	va_list arguments;
 	va_start(arguments, format);
-	int length = PhxFormatV(buffer, capacity, format, arguments);
+	int length = __stdio_common_vsprintf(2, buffer, capacity, format, NULL, arguments);
 	va_end(arguments);
-	return length;
+	return length < 0 ? 0 : (size_t)length < capacity ? length : (int)capacity - 1;
 }
 
 // Environment names compare without case; an entry is one "NAME=value" block
@@ -292,12 +292,17 @@ PHXAPI BOOL SetStdHandle(DWORD which, HANDLE handle)
 	return TRUE;
 }
 
-// DLLs hear that the process is ending once, on the thread that ends it; then the layer's own exit
+// DLLs hear that the process is ending once, on the thread that ends it, and the C runtime's streams are written out as its DLL would on the way; atexit lists belong to exit and are not run
 __declspec(noreturn) void ExitProcess(DWORD exitCode)
 {
 	if (_InterlockedExchange(&s_exiting, 1) == 0)
 		PhxRunModuleEntries(DLL_PROCESS_DETACH);
-	PhxExitProcess((int)exitCode);
+	PhxFlushStreams();
+	PhxLogFlush();
+	PhxSyscall1(PhxSysExitProcess, (ULONG64)exitCode);
+	for (;;)
+	{
+	}
 }
 
 BOOL TerminateProcess(HANDLE process, DWORD exitCode)
@@ -464,6 +469,7 @@ int wmain(int argc, wchar_t** argv)
 		PhxFatal(0xC000007B, "winhost: %s is not a program Alloy can run", alloyPath);
 
 	PhxBuildProcessBlock(path);
+	PhxInitializeRuntime();
 
 	// The first thread's stack is the host's megabyte; a program that asks for more starts on a thread with what it asked for
 	const PhxNtHeaders* headers = PhxImageHeaders(program->Base);
